@@ -70,7 +70,7 @@ C++20 ネイティブ（Win32 + Direct2D / DirectWrite + WASAPI + OLE Drag & Dro
 本プロジェクトは Ninja + `CMakePresets.json` を前提とします（Visual Studio ジェネレータ用の `cmake -B build -A x64` は使用しません）。MSVC x64 環境（`vcvars64.bat`）をロードした上で実行してください。下記のスクリプトは環境ロード・ビルド・単体テスト実行を自動で行います。
 
 ```powershell
-# 推奨: 共通スクリプト（H:\Antigravity\cmake）。Mode は dev-fast / release-max / pgo
+# 推奨: 共通スクリプト（H:\Claude\cmake）。Mode は dev-fast / release-max / pgo
 & ..\cmake\Invoke-CppFastBuild.ps1 -Project ChordLaunchpad -Mode dev-fast
 ```
 
