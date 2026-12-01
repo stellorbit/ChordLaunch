@@ -2471,6 +2471,127 @@ void TestHelpExamplesAndLayoutHelpers() {
     TEST_ASSERT(w6.maxMidi - w6.minMidi + 1 >= 6, "max zoom keeps at least 6 rows");
 }
 
+// 自動バックアップの削除対象、保存失敗時の元ファイル保全、クリップボード読み取りの上限を確認する
+void TestSaveSafetyRegression() {
+    std::cout << "[TEST] Save safety: backup rotation, atomic save, bounded clipboard read\n";
+    namespace fs = std::filesystem;
+
+    wchar_t tempPath[MAX_PATH];
+    GetTempPathW(MAX_PATH, tempPath);
+    const fs::path root = fs::path(tempPath) / (L"ChordLaunch_SaveSafety_" + std::to_wstring(GetCurrentProcessId()));
+    fs::remove_all(root);
+    fs::create_directories(root);
+
+    auto writeText = [](const fs::path& path, const std::string& text) {
+        std::ofstream ofs(path, std::ios::binary);
+        ofs << text;
+    };
+    auto readText = [](const fs::path& path) {
+        std::ifstream ifs(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(ifs), std::istreambuf_iterator<char>());
+    };
+    auto countFiles = [](const fs::path& dir, const std::wstring& prefix, const std::wstring& extension) {
+        int count = 0;
+        for (const auto& entry : fs::directory_iterator(dir)) {
+            const std::wstring name = entry.path().filename().wstring();
+            if (name.starts_with(prefix) && name.ends_with(extension)) ++count;
+        }
+        return count;
+    };
+
+    // 1. ローテーションは自動生成した名前だけを削除する
+    const fs::path rotationDir = root / L"rotation";
+    fs::create_directories(rotationDir);
+    const wchar_t* userFileNames[] = {
+        L"MySong.chord",
+        L"MySong_20260101_120000.chord",
+        L"Backup_manual.chord",
+        L"Backup_MySong_20260101_12000.chord",
+        L"Backup_MySong_2026010a_120000.chord",
+        L"Backup_MySong-20260101_120000.chord",
+        L"Backup_20260101_120000.chord"
+    };
+    const auto now = fs::file_time_type::clock::now();
+    for (const wchar_t* name : userFileNames) {
+        writeText(rotationDir / name, "USER");
+        fs::last_write_time(rotationDir / name, now - std::chrono::hours(48));
+    }
+    for (int i = 1; i <= 7; ++i) {
+        const fs::path old = rotationDir / (L"Backup_Old_2026010" + std::to_wstring(i) + L"_120000.chord");
+        writeText(old, "OLD");
+        fs::last_write_time(old, now - std::chrono::hours(24) + std::chrono::minutes(i));
+    }
+
+    const std::string backupData = "{\"format\":\"ChordLaunchProject\",\"version\":1}";
+    TEST_ASSERT(PartManager::PerformAutoBackup(L"", "TestSong", backupData, rotationDir.wstring()), "AutoBackup into a folder with user files succeeds");
+    for (const wchar_t* name : userFileNames) {
+        TEST_ASSERT(readText(rotationDir / name) == "USER", "Rotation keeps a user file that is not an auto-backup name");
+    }
+    TEST_ASSERT(countFiles(rotationDir, L"Backup_Old_", L".chord") == 4, "Rotation removes the 3 oldest generated backups");
+    TEST_ASSERT(countFiles(rotationDir, L"Backup_TestSong_", L".chord") == 1, "The new backup is kept");
+    TEST_ASSERT(!fs::exists(rotationDir / L"Backup_Old_20260103_120000.chord"), "Third oldest backup was removed");
+    TEST_ASSERT(fs::exists(rotationDir / L"Backup_Old_20260104_120000.chord"), "Fourth oldest backup was kept");
+    TEST_ASSERT(countFiles(rotationDir, L"~clp", L".tmp") == 0, "AutoBackup leaves no temporary file");
+
+    // 2. 置き換えできない場合は元の内容を保ち、一時ファイルを残さない
+    PartManager pm;
+    const fs::path saveDir = root / L"save";
+    const fs::path target = saveDir / L"song.chord";
+    TEST_ASSERT(pm.SaveToFile(target.wstring(), "SafeSong"), "Saving a new file creates it");
+    writeText(target, "ORIGINAL");
+
+    HANDLE hLock = CreateFileW(target.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    TEST_ASSERT(hLock != INVALID_HANDLE_VALUE, "Target file is locked for the test");
+    if (hLock != INVALID_HANDLE_VALUE) {
+        TEST_ASSERT(!pm.SaveToFile(target.wstring(), "SafeSong"), "Save reports failure when the target cannot be replaced");
+        TEST_ASSERT(readText(target) == "ORIGINAL", "Failed save keeps the original content");
+        TEST_ASSERT(countFiles(saveDir, L"~clp", L".tmp") == 0, "Failed save removes the temporary file");
+        CloseHandle(hLock);
+    }
+
+    TEST_ASSERT(pm.SaveToFile(target.wstring(), "SafeSong"), "Save overwrites the file after the lock is released");
+    TEST_ASSERT(readText(target) == pm.SerializeProject("SafeSong"), "Saved content matches the serialized project");
+    TEST_ASSERT(countFiles(saveDir, L"~clp", L".tmp") == 0, "Successful save leaves no temporary file");
+    fs::remove_all(root);
+
+    // 3. NUL 終端の有無にかかわらず、確保サイズの範囲内で読む
+    auto makeGlobal = [](size_t bytes) { return GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, bytes); };
+
+    HGLOBAL hUnterminated = makeGlobal(8 * sizeof(wchar_t));
+    TEST_ASSERT(hUnterminated != nullptr, "Unterminated buffer allocated");
+    if (hUnterminated) {
+        const size_t capacity = GlobalSize(hUnterminated) / sizeof(wchar_t);
+        wchar_t* p = static_cast<wchar_t*>(GlobalLock(hUnterminated));
+        if (p) {
+            std::fill_n(p, capacity, L'A');
+            GlobalUnlock(hUnterminated);
+        }
+        TEST_ASSERT(ReadGlobalWideText(hUnterminated) == std::wstring(capacity, L'A'), "Unterminated text stops at the allocation size");
+        GlobalFree(hUnterminated);
+    }
+
+    HGLOBAL hTerminated = makeGlobal(8 * sizeof(wchar_t));
+    TEST_ASSERT(hTerminated != nullptr, "Terminated buffer allocated");
+    if (hTerminated) {
+        wchar_t* p = static_cast<wchar_t*>(GlobalLock(hTerminated));
+        if (p) {
+            const wchar_t source[] = L"C G\0XX";
+            std::copy(std::begin(source), std::end(source), p);
+            GlobalUnlock(hTerminated);
+        }
+        TEST_ASSERT(ReadGlobalWideText(hTerminated) == L"C G", "Terminated text stops at the first NUL");
+        GlobalFree(hTerminated);
+    }
+
+    HGLOBAL hTooSmall = makeGlobal(1);
+    TEST_ASSERT(hTooSmall != nullptr, "One-byte buffer allocated");
+    if (hTooSmall) {
+        TEST_ASSERT(ReadGlobalWideText(hTooSmall).empty(), "A buffer smaller than one character reads as empty");
+        GlobalFree(hTooSmall);
+    }
+    TEST_ASSERT(ReadGlobalWideText(nullptr).empty(), "A null handle reads as empty");
+}
+
 int main() {
     std::cout << "========================================\n";
     std::cout << "ChordLaunch C++20 Core Test Suite\n";
@@ -2514,6 +2635,7 @@ int main() {
     TestBridgeSuggestions();
     TestPartBarNumberingAndMarkers();
     TestHelpExamplesAndLayoutHelpers();
+    TestSaveSafetyRegression();
 
     std::cout << "========================================\n";
     std::cout << "Tests Passed: " << g_passCount << ", Failed: " << g_failCount << "\n";

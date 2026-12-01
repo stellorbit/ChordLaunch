@@ -9,10 +9,68 @@
 #include <iomanip>
 #include <algorithm>
 #include <cstdlib>
+#include <cwchar>
+#include <string_view>
 #include <windows.h>
 #include <shlobj.h>
 
 namespace clp {
+
+namespace {
+
+// 保存先と同じフォルダの一時ファイルへ全データを書き、成功した場合だけ保存先と置き換える。
+// 失敗した場合は保存先を変更せず、一時ファイルを削除して false を返す。
+bool WriteFileAtomically(const std::filesystem::path& target, std::string_view data) {
+    if (data.size() > MAXDWORD) return false;
+
+    constexpr unsigned int kMaxTempAttempts = 16;
+    const std::filesystem::path dir = target.parent_path();
+    const unsigned int seed = static_cast<unsigned int>(GetCurrentProcessId() ^ GetTickCount64());
+    std::filesystem::path tempPath;
+    HANDLE hFile = INVALID_HANDLE_VALUE;
+    for (unsigned int attempt = 0; attempt < kMaxTempAttempts; ++attempt) {
+        // パス長の上限を超えにくいよう、保存先の名前に依存しない短い名前にする
+        wchar_t tempName[24];
+        swprintf_s(tempName, L"~clp%08X.tmp", seed + attempt);
+        tempPath = dir / tempName;
+        hFile = CreateFileW(tempPath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (hFile != INVALID_HANDLE_VALUE || GetLastError() != ERROR_FILE_EXISTS) break;
+    }
+    if (hFile == INVALID_HANDLE_VALUE) return false;
+
+    const DWORD size = static_cast<DWORD>(data.size());
+    DWORD written = 0;
+    bool ok = WriteFile(hFile, data.data(), size, &written, nullptr) != FALSE
+        && written == size
+        && FlushFileBuffers(hFile) != FALSE;
+    if (!CloseHandle(hFile)) ok = false;
+    if (ok) {
+        ok = MoveFileExW(tempPath.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != FALSE;
+    }
+    if (!ok) DeleteFileW(tempPath.c_str());
+    return ok;
+}
+
+// PerformAutoBackup が生成する名前 (Backup_<タイトル>_YYYYMMDD_HHMMSS.chord) かを判定する
+bool IsAutoBackupFileName(std::wstring_view name) {
+    constexpr std::wstring_view kPrefix = L"Backup_";
+    constexpr std::wstring_view kStampPattern = L"_########_######"; // # は数字1桁
+    constexpr std::wstring_view kSuffix = L".chord";
+    // タイトル部は必ず 1 文字以上ある
+    if (name.size() <= kPrefix.size() + kStampPattern.size() + kSuffix.size()) return false;
+    if (!name.starts_with(kPrefix) || !name.ends_with(kSuffix)) return false;
+
+    const std::wstring_view stamp = name.substr(name.size() - kSuffix.size() - kStampPattern.size(), kStampPattern.size());
+    for (size_t i = 0; i < kStampPattern.size(); ++i) {
+        const bool matches = (kStampPattern[i] == L'#')
+            ? (stamp[i] >= L'0' && stamp[i] <= L'9')
+            : (stamp[i] == kStampPattern[i]);
+        if (!matches) return false;
+    }
+    return true;
+}
+
+} // namespace
 
 PartManager::PartManager() {
     ResetToDefaultSong();
@@ -862,11 +920,7 @@ bool PartManager::SaveToFile(
         if (p.has_parent_path()) {
             std::filesystem::create_directories(p.parent_path());
         }
-        std::ofstream ofs(p, std::ios::binary | std::ios::trunc);
-        if (!ofs.is_open()) return false;
-        ofs.write(json.data(), json.size());
-        ofs.close();
-        return true;
+        return WriteFileAtomically(p, json);
     } catch (...) {
         return false;
     }
@@ -954,14 +1008,13 @@ bool PartManager::PerformAutoBackup(
         std::wstring fileName = L"Backup_" + wTitle + L"_" + wTime + L".chord";
         std::filesystem::path backupFile = backupDir / fileName;
 
-        std::ofstream ofs(backupFile, std::ios::binary | std::ios::trunc);
-        if (!ofs.is_open()) return false;
-        ofs.write(projectData.data(), projectData.size());
-        ofs.close();
+        // 書き込みに失敗した場合は古い世代を削除しない
+        if (!WriteFileAtomically(backupFile, projectData)) return false;
 
+        // 削除対象は自動生成した名前に限る（保存先に利用者の .chord がある場合に備える）
         std::vector<std::filesystem::path> existingBackups;
         for (const auto& entry : std::filesystem::directory_iterator(backupDir)) {
-            if (entry.is_regular_file() && entry.path().extension() == ".chord") {
+            if (entry.is_regular_file() && IsAutoBackupFileName(entry.path().filename().wstring())) {
                 existingBackups.push_back(entry.path());
             }
         }

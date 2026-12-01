@@ -1811,25 +1811,19 @@ void AppWindow::CopyProgressionToClipboard() {
 
 void AppWindow::PasteProgressionFromClipboard() {
     if (!OpenClipboard(m_hwnd)) return;
-    HANDLE hData = GetClipboardData(CF_UNICODETEXT);
-    if (hData) {
-        const wchar_t* pszText = static_cast<const wchar_t*>(GlobalLock(hData));
-        if (pszText) {
-            std::wstring wtext(pszText);
-            GlobalUnlock(hData);
-            Part* pActive = m_partManager.GetActivePart();
-            if (pActive && !wtext.empty()) {
-                PushUndo();
-                std::string utf8 = ToUtf8String(wtext);
-                pActive->bars = ProgressionParser::Parse(utf8, pActive->keyRoot, pActive->mode);
-                pActive->rawProgressionText = utf8;
-                SyncTimelineToText();
-                SetStatusMessage(TR(L"クリップボードからコード進行を貼り付けました", L"Pasted progression from clipboard"));
-                InvalidateRect(m_hwnd, nullptr, FALSE);
-            }
-        }
-    }
+    const std::wstring wtext = ReadGlobalWideText(GetClipboardData(CF_UNICODETEXT));
     CloseClipboard();
+
+    Part* pActive = m_partManager.GetActivePart();
+    if (pActive && !wtext.empty()) {
+        PushUndo();
+        std::string utf8 = ToUtf8String(wtext);
+        pActive->bars = ProgressionParser::Parse(utf8, pActive->keyRoot, pActive->mode);
+        pActive->rawProgressionText = utf8;
+        SyncTimelineToText();
+        SetStatusMessage(TR(L"クリップボードからコード進行を貼り付けました", L"Pasted progression from clipboard"));
+        InvalidateRect(m_hwnd, nullptr, FALSE);
+    }
 }
 
 namespace {

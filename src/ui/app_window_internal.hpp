@@ -109,6 +109,21 @@ inline std::string ToUtf8String(const std::wstring& wstr) {
     return result;
 }
 
+// グローバルメモリ上の UTF-16 文字列を読む。他アプリが置くクリップボードのデータは NUL 終端とは限らないため、
+// GlobalSize を上限にする。無効なハンドルや 1 文字に満たないサイズは空文字列を返す。
+inline std::wstring ReadGlobalWideText(HANDLE hData) {
+    if (!hData) return L"";
+    const size_t maxChars = GlobalSize(hData) / sizeof(wchar_t);
+    if (maxChars == 0) return L"";
+    const wchar_t* pText = static_cast<const wchar_t*>(GlobalLock(hData));
+    if (!pText) return L"";
+    struct Unlocker {
+        HANDLE handle;
+        ~Unlocker() { GlobalUnlock(handle); }
+    } unlocker{ hData };
+    return std::wstring(pText, wcsnlen(pText, maxChars));
+}
+
 inline bool PtInRectF(const D2D1_RECT_F& rc, float x, float y) {
     return (x >= rc.left && x <= rc.right && y >= rc.top && y <= rc.bottom);
 }

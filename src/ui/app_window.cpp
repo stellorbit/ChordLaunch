@@ -428,19 +428,15 @@ int AppWindow::Run() {
                 }
                 if (isCtrl && msg.wParam == 'V') {
                     if (OpenClipboard(m_hwnd)) {
-                        HANDLE hData = GetClipboardData(CF_UNICODETEXT);
-                        if (hData) {
-                            const wchar_t* pszText = static_cast<const wchar_t*>(GlobalLock(hData));
-                            if (pszText) {
-                                std::wstring* pField = (m_tmplEditFocusField == 0) ? &m_tmplEditName : ((m_tmplEditFocusField == 1) ? &m_tmplEditProg : &m_tmplEditDesc);
-                                for (const wchar_t* p = pszText; *p; ++p) {
-                                    if (*p != L'\r' && *p != L'\n' && *p != L'\t') *pField += *p;
-                                }
-                                GlobalUnlock(hData);
-                                InvalidateRect(m_hwnd, nullptr, FALSE);
-                            }
-                        }
+                        const std::wstring clipText = ReadGlobalWideText(GetClipboardData(CF_UNICODETEXT));
                         CloseClipboard();
+                        if (!clipText.empty()) {
+                            std::wstring* pField = (m_tmplEditFocusField == 0) ? &m_tmplEditName : ((m_tmplEditFocusField == 1) ? &m_tmplEditProg : &m_tmplEditDesc);
+                            for (const wchar_t ch : clipText) {
+                                if (ch != L'\r' && ch != L'\n' && ch != L'\t') *pField += ch;
+                            }
+                            InvalidateRect(m_hwnd, nullptr, FALSE);
+                        }
                     }
                     continue;
                 }
