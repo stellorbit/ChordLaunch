@@ -110,47 +110,69 @@ std::vector<uint8_t> MidiBuilder::BuildMidi(
         events.push_back(std::move(ev));
     };
 
-    uint32_t curTick = 0;
+    // 小節の開始 tick は拍子ぶんで固定する（タイムライン・再生と同じ基準）。
+    // 小節線を越えるカードは後続小節の先頭の休符に重なるため、コード長の累計では位置がずれる。
+    struct SoundingChord {
+        uint32_t start = 0;
+        uint32_t duration = 0;
+        std::vector<int> notes;
+    };
+    std::vector<SoundingChord> sounding;
+
+    uint32_t curTick = 0; // 現在の小節の開始 tick
     for (const auto& bar : bars) {
         // セクションマーカー / 転調マーカー
         if (!bar.sectionMarker.empty()) addMeta(curTick, 0x06, bar.sectionMarker); // Marker
         if (!bar.keyChange.empty()) addMeta(curTick, 0x01, "Key: " + bar.keyChange); // Text
 
+        uint32_t chordTick = curTick;
         for (const auto& chord : bar.chords) {
             uint32_t durationTicks = chord.durationTicks > 0
                 ? static_cast<uint32_t>(chord.durationTicks)
                 : static_cast<uint32_t>(chord.durationBeats * TICKS_PER_BEAT);
 
-            if (chord.isRest || chord.rootPitch == PitchClass::Unknown) {
-                curTick += durationTicks;
-                continue;
+            if (!chord.isRest && chord.rootPitch != PitchClass::Unknown) {
+                auto notes = MusicEngine::GetChordMidiNotes(chord, baseOctave, voicing, chord.inversion, bassOctaveMode);
+                if (!notes.empty()) {
+                    sounding.push_back(SoundingChord{ chordTick, durationTicks, std::move(notes) });
+                }
             }
+            chordTick += durationTicks;
+        }
 
-            auto notes = MusicEngine::GetChordMidiNotes(chord, baseOctave, voicing, chord.inversion, bassOctaveMode);
-            if (notes.empty()) {
-                curTick += durationTicks;
-                continue;
-            }
+        const int barTicks = bar.GetTotalTicks();
+        curTick += static_cast<uint32_t>(barTicks > 0 ? barTicks : TICKS_PER_BAR_4_4);
+    }
 
-            // ゲートタイムは 95% = durationTicks * 95 / 100
-            uint32_t gateTicks = (durationTicks * 95) / 100;
-            if (gateTicks == 0) gateTicks = 1;
+    std::stable_sort(sounding.begin(), sounding.end(), [](const SoundingChord& a, const SoundingChord& b) {
+        return a.start < b.start;
+    });
 
-            for (int note : notes) {
-                MidiEvent on;
-                on.tick = curTick;
-                on.priority = 2;
-                on.bytes = { 0x90, static_cast<uint8_t>(std::clamp(note, 0, 127)), static_cast<uint8_t>(std::clamp(velocity, 1, 127)) };
-                events.push_back(std::move(on));
-            }
-            for (int note : notes) {
-                MidiEvent off;
-                off.tick = curTick + gateTicks;
-                off.priority = 1;
-                off.bytes = { 0x80, static_cast<uint8_t>(std::clamp(note, 0, 127)), 0 };
-                events.push_back(std::move(off));
-            }
-            curTick += durationTicks;
+    // 後ろから走査し、次に鳴るコードの開始 tick を追いながら Note On / Off を作る
+    uint32_t nextStart = UINT32_MAX;
+    for (size_t i = sounding.size(); i-- > 0;) {
+        const SoundingChord& sc = sounding[i];
+        if (i + 1 < sounding.size() && sounding[i + 1].start > sc.start) nextStart = sounding[i + 1].start;
+
+        // ゲートタイムは 95% = duration * 95 / 100。
+        // 跨ぎ区間に別のコードがある場合は、同じ音の Note Off が後続を切らないよう次の開始で止める
+        uint32_t gateTicks = (sc.duration * 95) / 100;
+        if (gateTicks == 0) gateTicks = 1;
+        gateTicks = std::min(gateTicks, nextStart - sc.start);
+
+        for (int note : sc.notes) {
+            MidiEvent on;
+            on.tick = sc.start;
+            on.priority = 2;
+            on.bytes = { 0x90, static_cast<uint8_t>(std::clamp(note, 0, 127)), static_cast<uint8_t>(std::clamp(velocity, 1, 127)) };
+            events.push_back(std::move(on));
+        }
+        for (int note : sc.notes) {
+            MidiEvent off;
+            off.tick = sc.start + gateTicks;
+            off.priority = 1;
+            off.bytes = { 0x80, static_cast<uint8_t>(std::clamp(note, 0, 127)), 0 };
+            events.push_back(std::move(off));
         }
     }
 

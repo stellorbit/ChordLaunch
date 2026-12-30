@@ -2592,6 +2592,162 @@ void TestSaveSafetyRegression() {
     TEST_ASSERT(ReadGlobalWideText(nullptr).empty(), "A null handle reads as empty");
 }
 
+struct MidiNoteScan {
+    std::vector<uint32_t> onTicks;   // 同一 tick の和音は1件にまとめる
+    std::vector<uint32_t> offTicks;  // 同上
+    uint32_t endTick = 0;            // End of Track の tick
+};
+
+static MidiNoteScan ScanMidiNotes(const std::vector<uint8_t>& midi) {
+    MidiNoteScan scan;
+    size_t pos = 22; // MThd(14) + 'MTrk' + 長さ(8)
+    uint32_t tick = 0;
+    auto readVar = [&midi, &pos]() {
+        uint32_t v = 0;
+        while (pos < midi.size()) {
+            const uint8_t byte = midi[pos++];
+            v = (v << 7) | (byte & 0x7F);
+            if (!(byte & 0x80)) break;
+        }
+        return v;
+    };
+    auto pushUnique = [](std::vector<uint32_t>& list, uint32_t value) {
+        if (list.empty() || list.back() != value) list.push_back(value);
+    };
+    while (pos < midi.size()) {
+        tick += readVar();
+        if (pos >= midi.size()) break;
+        const uint8_t status = midi[pos++];
+        if (status == 0xFF) {
+            if (pos >= midi.size()) break;
+            const uint8_t type = midi[pos++];
+            const uint32_t len = readVar();
+            pos += len;
+            if (type == 0x2F) scan.endTick = tick;
+            continue;
+        }
+        if (status == 0x90) pushUnique(scan.onTicks, tick);
+        else if (status == 0x80) pushUnique(scan.offTicks, tick);
+        pos += 2;
+    }
+    return scan;
+}
+
+void TestMidiCrossBarTiming() {
+    std::cout << "[TEST] MIDI timing with cards crossing bar lines (bar starts are fixed by time signature)\n";
+    using Ticks = std::vector<uint32_t>;
+
+    auto tok = [](const char* symbol, int ticks) {
+        ChordToken c = MusicEngine::ParseChordSymbol(symbol, "C", MusicalMode::Major);
+        c.SetTicks(ticks);
+        return c;
+    };
+    auto makeBar = [](int numerator, int denominator, std::vector<ChordToken> chords) {
+        Bar b;
+        b.timeNumerator = numerator;
+        b.timeDenominator = denominator;
+        b.chords = std::move(chords);
+        return b;
+    };
+    auto scanOf = [](const std::vector<Bar>& bars, const std::vector<PartMarker>* markers = nullptr) {
+        return ScanMidiNotes(MidiBuilder::BuildMidi(bars, 120, VoicingStyle::RootPosition, 4, 90, 0, markers));
+    };
+
+    // 1. 1本の小節線を跨ぐカード + 自由位置マーカーと小節マーカー
+    {
+        std::vector<Bar> bars = {
+            makeBar(4, 4, { tok("C", 2400) }),
+            makeBar(4, 4, { MakeRestTok(480), tok("G", 1440) }),
+            makeBar(4, 4, { tok("F", 1920) })
+        };
+        bars[2].sectionMarker = "BarMark";
+        const std::vector<PartMarker> markers = { { 2400, "OnG" } };
+        const auto midi = MidiBuilder::BuildMidi(bars, 120, VoicingStyle::RootPosition, 4, 90, 0, &markers);
+        const auto scan = ScanMidiNotes(midi);
+        TEST_ASSERT((scan.onTicks == Ticks{ 0, 2400, 3840 }), "Chords after a crossing card keep their timeline positions");
+        TEST_ASSERT((scan.offTicks == Ticks{ 2280, 3768, 5664 }), "The crossing card keeps its full 95% gate");
+        TEST_ASSERT(scan.endTick == 5760, "Track ends at the song length");
+        const auto found = ExtractMidiMarkers(midi);
+        TEST_ASSERT(found.size() == 2 && found[0].first == 2400 && found[1].first == 3840 && found[1].second == "BarMark",
+                    "Free and bar markers line up with the notes");
+    }
+
+    // 2. 複数小節を跨ぐカード
+    {
+        const auto scan = scanOf({
+            makeBar(4, 4, { tok("C", 4320) }),
+            makeBar(4, 4, { MakeRestTok(1920) }),
+            makeBar(4, 4, { MakeRestTok(480), tok("G", 1440) }),
+            makeBar(4, 4, { tok("F", 1920) })
+        });
+        TEST_ASSERT((scan.onTicks == Ticks{ 0, 4320, 5760 }), "A card spanning several bars does not delay later chords");
+        TEST_ASSERT(scan.endTick == 7680, "Track length of a multi-bar span");
+    }
+
+    // 3. 拍子混在（3/4 = 1440, 4/4 = 1920, 6/8 = 1440）
+    {
+        const auto scan = scanOf({
+            makeBar(3, 4, { tok("C", 1920) }),
+            makeBar(4, 4, { MakeRestTok(480), tok("G", 1440) }),
+            makeBar(6, 8, { tok("F", 1440) })
+        });
+        TEST_ASSERT((scan.onTicks == Ticks{ 0, 1920, 3360 }), "Bar starts follow each bar's time signature");
+        TEST_ASSERT(scan.endTick == 4800, "Track length with mixed time signatures");
+    }
+
+    // 4. 覆われた区間にコードがある場合は、そのコードの開始で先行ノートを止める
+    {
+        const auto scan = scanOf({
+            makeBar(4, 4, { tok("C", 2400) }),
+            makeBar(4, 4, { tok("C", 960), MakeRestTok(960) })
+        });
+        TEST_ASSERT((scan.onTicks == Ticks{ 0, 1920 }), "Overlapping chord stays on its own position");
+        TEST_ASSERT((scan.offTicks == Ticks{ 1920, 2832 }), "The earlier note ends where the next one starts");
+    }
+
+    // 5. 実際の編集操作で作った跨ぎカードと、プロジェクト保存・読込後の一致
+    {
+        std::vector<Bar> base = {
+            makeBar(4, 4, { tok("C", 1920) }),
+            makeBar(4, 4, { MakeRestTok(1920) }),
+            makeBar(4, 4, { tok("F", 1920) })
+        };
+        const auto res = TimelineEdit::InsertChordSpan(base, tok("A", 1920), 480);
+        TEST_ASSERT((scanOf(res.bars).onTicks == Ticks{ 0, 480, 3840 }), "Inserted crossing card keeps later chords in place");
+
+        PartManager pm;
+        pm.GetParts().resize(1);
+        pm.GetParts()[0].bars = res.bars;
+        pm.GetParts()[0].rawProgressionText = ProgressionParser::Format(res.bars);
+        PartManager loaded;
+        std::string title;
+        VoicingStyle voicing = VoicingStyle::RootPosition;
+        int bass = 0;
+        int grid = 0;
+        TEST_ASSERT(loaded.DeserializeProject(pm.SerializeProject("Cross"), title, voicing, bass, grid), "Crossing project loads");
+        TEST_ASSERT(MidiBuilder::BuildMidi(loaded.GetParts()[0].bars, 120) == MidiBuilder::BuildMidi(res.bars, 120),
+                    "MIDI is identical after project save/load");
+    }
+
+    // 6. マージ表示: 後続パートの先頭とマーカーは前パートの小節長の合計に置かれる
+    {
+        PartManager pm;
+        pm.GetParts().clear();
+        pm.AddPart("Verse", "C", MusicalMode::Major);
+        pm.AddPart("Chorus", "C", MusicalMode::Major);
+        pm.GetParts()[0].bars = {
+            makeBar(4, 4, { tok("C", 2400) }),
+            makeBar(4, 4, { MakeRestTok(480), tok("G", 1440) })
+        };
+        pm.GetParts()[1].bars = { makeBar(4, 4, { tok("F", 1920) }) };
+        const auto markers = pm.GenerateMergedMarkers();
+        const auto midi = MidiBuilder::BuildMidi(pm.GenerateMergedProgression(), 120, VoicingStyle::RootPosition, 4, 90, 0, &markers);
+        TEST_ASSERT((ScanMidiNotes(midi).onTicks == Ticks{ 0, 2400, 3840 }), "Merged view keeps part boundaries");
+        const auto found = ExtractMidiMarkers(midi);
+        TEST_ASSERT(found.size() == 2 && found[1].first == 3840 && found[1].second == "Chorus", "Part name marker sits on the part start");
+    }
+}
+
 int main() {
     std::cout << "========================================\n";
     std::cout << "ChordLaunch C++20 Core Test Suite\n";
@@ -2636,6 +2792,7 @@ int main() {
     TestPartBarNumberingAndMarkers();
     TestHelpExamplesAndLayoutHelpers();
     TestSaveSafetyRegression();
+    TestMidiCrossBarTiming();
 
     std::cout << "========================================\n";
     std::cout << "Tests Passed: " << g_passCount << ", Failed: " << g_failCount << "\n";
