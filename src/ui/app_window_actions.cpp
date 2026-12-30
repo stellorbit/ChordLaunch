@@ -96,9 +96,13 @@ bool AppWindow::AppendParsedBars(const std::vector<Bar>& parsed, int unitTicks) 
         ChordToken chord;
         std::string sectionMarker;
         std::string keyChange;
+        int coveredTicks = 0; // 前小節の跨ぎカードの音価に含まれる分（休符のみ）
+        int barStartTick = 0; // 解析結果内の小節頭の位置（マーカー用）
     };
     std::vector<Entry> entries;
-    for (const auto& b : parsed) {
+    for (size_t bi = 0; bi < parsed.size(); ++bi) {
+        const Bar& b = parsed[bi];
+        int covered = TimelineEdit::IncomingCoverUntil(parsed, static_cast<int>(bi));
         bool first = true;
         for (const auto& c : b.chords) {
             Entry e;
@@ -106,7 +110,14 @@ bool AppWindow::AppendParsedBars(const std::vector<Bar>& parsed, int unitTicks) 
             if (first) {
                 e.sectionMarker = b.sectionMarker;
                 e.keyChange = b.keyChange;
+                e.barStartTick = TimelineEdit::BarStartTick(parsed, static_cast<int>(bi));
                 first = false;
+            }
+            if (c.isRest && covered > 0) {
+                e.coveredTicks = std::min(covered, c.durationTicks);
+                covered -= e.coveredTicks;
+            } else {
+                covered = 0;
             }
             entries.push_back(std::move(e));
         }
@@ -129,7 +140,15 @@ bool AppWindow::AppendParsedBars(const std::vector<Bar>& parsed, int unitTicks) 
             span = (e.chord.durationTicks > 0) ? e.chord.durationTicks : (e.chord.durationBeats * TICKS_PER_BEAT);
             span = std::max(1, span);
         }
-        if (!e.sectionMarker.empty() || !e.keyChange.empty()) markerAt.emplace_back(tick, &e);
+        // 覆われた休符はカード側で数え済み。音価を保つ場合は残りだけ、そろえる場合は残りがあれば1単位
+        if (e.coveredTicks > 0) {
+            const int remaining = e.chord.durationTicks - e.coveredTicks;
+            if (remaining <= 0) span = 0;
+            else if (unitTicks <= 0) span = remaining;
+        }
+        if (!e.sectionMarker.empty() || !e.keyChange.empty()) {
+            markerAt.emplace_back(unitTicks <= 0 ? appendTick + e.barStartTick : tick, &e);
+        }
         if (!e.chord.isRest) {
             ChordToken placed = e.chord;
             placed.SetTicks(span);

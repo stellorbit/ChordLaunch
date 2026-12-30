@@ -6,6 +6,21 @@
 
 namespace clp {
 
+namespace {
+
+ChordToken MakeRestToken(int beats) {
+    ChordToken rest;
+    rest.isRest = true;
+    rest.quality = ChordQuality::Rest;
+    rest.rootName = "R";
+    rest.degreeRoman = "R";
+    rest.rawText = "_";
+    rest.SetBeats(beats);
+    return rest;
+}
+
+} // namespace
+
 bool ProgressionParser::IsRepeatToken(std::string_view token) {
     return token == "%" || token == "=" || token == "%%";
 }
@@ -108,6 +123,48 @@ std::vector<Bar> ProgressionParser::Parse(
     lastValidChord.quality = ChordQuality::Major;
     lastValidChord.durationBeats = defaultNumerator;
     lastValidChord.durationTicks = defaultNumerator * TICKS_PER_BEAT;
+
+    // 小節線まで届いているコード（次の小節の先頭の "-" で伸ばせるカード）と、
+    // そのカードが現在の小節の先頭を覆っている tick 数
+    int openBar = -1;
+    size_t openChord = 0;
+    int openTicks = 0;
+
+    // 解析した小節を確定し、次の小節へ持ち越すカードを更新する
+    auto commitBar = [&](const Bar& bar) {
+        const int barTicks = bar.GetTotalTicks();
+        int total = 0;
+        int firstChordStart = -1;
+        for (const auto& c : bar.chords) {
+            if (!c.isRest && firstChordStart < 0) firstChordStart = total;
+            total += c.durationTicks;
+        }
+
+        if (firstChordStart < 0) {
+            // 休符だけの小節は、覆いが小節全体に及ぶ場合だけ次の小節へ持ち越す
+            if (openBar >= 0 && openTicks >= barTicks) {
+                openTicks -= barTicks;
+            } else {
+                openBar = -1;
+                openTicks = 0;
+            }
+        } else {
+            // 覆われた区間で次のコードが始まる場合は、そこで前のカードを切る
+            if (openBar >= 0 && firstChordStart < openTicks) {
+                ChordToken& prev = bars[static_cast<size_t>(openBar)].chords[openChord];
+                prev.SetTicks(prev.durationTicks - (openTicks - firstChordStart));
+            }
+            if (!bar.chords.back().isRest && total >= barTicks) {
+                openBar = static_cast<int>(bars.size());
+                openChord = bar.chords.size() - 1;
+                openTicks = total - barTicks;
+            } else {
+                openBar = -1;
+                openTicks = 0;
+            }
+        }
+        bars.push_back(bar);
+    };
 
     // 行ごとに分割
     std::istringstream stream((std::string(text)));
@@ -223,7 +280,13 @@ std::vector<Bar> ProgressionParser::Parse(
                 } else {
                     bar.chords.push_back(lastValidChord);
                 }
-                bars.push_back(bar);
+                // 跨ぎカードを含む小節の複製は、小節線を超える分を切る
+                int excess = -bar.GetTotalTicks();
+                for (const auto& c : bar.chords) excess += c.durationTicks;
+                if (excess > 0 && excess < bar.chords.back().durationTicks) {
+                    bar.chords.back().SetTicks(bar.chords.back().durationTicks - excess);
+                }
+                commitBar(bar);
                 lastValidBar = bar;
                 continue;
             }
@@ -264,14 +327,31 @@ std::vector<Bar> ProgressionParser::Parse(
                 }
             }
 
+            // 先頭の "-" は前の小節から続くコード（直前が休符か曲頭なら休符）
+            size_t leadingCount = 0;
+            while (leadingCount < parsedList.size() && parsedList[leadingCount].isHyphen) ++leadingCount;
+            const int leadingBeats = std::min(static_cast<int>(leadingCount), defaultNumerator);
+            const int coverTicks = leadingBeats * TICKS_PER_BEAT;
+            if (openBar >= 0 && coverTicks > openTicks) {
+                ChordToken& prev = bars[static_cast<size_t>(openBar)].chords[openChord];
+                prev.SetTicks(prev.durationTicks + (coverTicks - openTicks));
+                openTicks = coverTicks;
+            }
+
             // 音価の計算
             std::vector<ChordToken> finalChords;
-            bool hasExplicitRestsOrHyphens = false;
-            for (const auto& pt : parsedList) {
+            bool hasExplicitRestsOrHyphens = leadingBeats > 0;
+            if (leadingBeats > 0) {
+                finalChords.push_back(MakeRestToken(leadingBeats));
+            }
+            for (size_t pi = leadingCount; pi < parsedList.size(); ++pi) {
+                const auto& pt = parsedList[pi];
                 if (pt.isHyphen || pt.chord.isRest) {
                     hasExplicitRestsOrHyphens = true;
                 }
-                if (pt.isHyphen) {
+                // 継続小節の先頭に続く休符は1つにまとめる
+                const bool joinsLeadingRest = leadingBeats > 0 && finalChords.size() == 1 && pt.chord.isRest;
+                if (pt.isHyphen || joinsLeadingRest) {
                     if (!finalChords.empty()) {
                         finalChords.back().durationBeats++;
                         finalChords.back().durationTicks = finalChords.back().durationBeats * TICKS_PER_BEAT;
@@ -293,16 +373,12 @@ std::vector<Bar> ProgressionParser::Parse(
                 if (hasExplicitRestsOrHyphens) {
                     // 明示的な休符やハイフンが指定されている場合、未指定の末尾拍を休符（_）で補完
                     int missingBeats = defaultNumerator - totalBeatsSpecified;
-                    for (int mb = 0; mb < missingBeats; ++mb) {
-                        ChordToken restTok;
-                        restTok.isRest = true;
-                        restTok.quality = ChordQuality::Rest;
-                        restTok.rootName = "R";
-                        restTok.degreeRoman = "R";
-                        restTok.rawText = "_";
-                        restTok.durationBeats = 1;
-                        restTok.durationTicks = TICKS_PER_BEAT;
-                        finalChords.push_back(restTok);
+                    if (leadingBeats > 0 && finalChords.size() == 1) {
+                        finalChords.back().SetBeats(defaultNumerator);
+                    } else {
+                        for (int mb = 0; mb < missingBeats; ++mb) {
+                            finalChords.push_back(MakeRestToken(1));
+                        }
                     }
                 } else {
                     // 伝統的リードシート略記（例: | C | や | C G |）は等分割配分
@@ -315,7 +391,10 @@ std::vector<Bar> ProgressionParser::Parse(
                         finalChords[i].durationTicks = finalChords[i].durationBeats * TICKS_PER_BEAT;
                     }
                 }
-            } else if (totalBeatsSpecified > defaultNumerator && !finalChords.empty()) {
+            } else if (totalBeatsSpecified > defaultNumerator && !finalChords.empty()
+                       // 全コードが小節内で始まり末尾の "-" だけが超える場合は、跨ぎカードとして保持する
+                       && (finalChords.back().isRest
+                           || totalBeatsSpecified - finalChords.back().durationBeats >= defaultNumerator)) {
                 // 1小節に5個以上のコードが明示された場合も 0 tick にならないよう barTotalTicks を配分
                 int tickPerUnit = std::max(60, barTotalTicks / totalBeatsSpecified);
                 int assignedTicks = 0;
@@ -337,8 +416,13 @@ std::vector<Bar> ProgressionParser::Parse(
             }
 
             bar.chords = std::move(finalChords);
-            bars.push_back(bar);
-            lastValidBar = bar;
+            commitBar(bar);
+            // 継続だけの小節は "%" の複製元にしない
+            const bool continuationOnly = leadingBeats > 0
+                && std::all_of(bar.chords.begin(), bar.chords.end(), [](const ChordToken& c) { return c.isRest; });
+            if (!continuationOnly) {
+                lastValidBar = bar;
+            }
         }
     }
 
@@ -350,6 +434,7 @@ std::string ProgressionParser::Format(const std::vector<Bar>& bars, int barsPerL
 
     std::ostringstream oss;
     int countInLine = 0;
+    int coveredTicks = 0; // 前の小節のカードが現在の小節の先頭を覆っている tick 数
 
     for (size_t i = 0; i < bars.size(); ++i) {
         const auto& bar = bars[i];
@@ -372,12 +457,39 @@ std::string ProgressionParser::Format(const std::vector<Bar>& bars, int barsPerL
         if (countInLine == 0) {
             oss << "| ";
         }
-        if (bar.chords.empty()) {
-            oss << "- ";
-        } else {
-            int usedBeats = 0;
-            for (size_t ci = 0; ci < bar.chords.size(); ++ci) {
-                const auto& chord = bar.chords[ci];
+        // 空の小節は全休符として書く（"-" は前のコードの継続を表すため使わない）
+        const std::vector<ChordToken> chords = bar.chords.empty()
+            ? std::vector<ChordToken>{ MakeRestToken(bar.timeNumerator) }
+            : bar.chords;
+        const int barTicks = bar.GetTotalTicks();
+        int coveredBeats = coveredTicks / TICKS_PER_BEAT;
+        int usedBeats = 0;
+        int usedTicks = 0;
+        bool hasChord = false;
+        for (size_t ci = 0; ci < chords.size(); ++ci) {
+            const auto& chord = chords[ci];
+            int beats = chord.durationBeats;
+            const int startBeat = usedBeats;
+            usedBeats += beats;
+            usedTicks += chord.durationTicks > 0 ? chord.durationTicks : beats * TICKS_PER_BEAT;
+            hasChord = hasChord || !chord.isRest;
+
+            // 小節線を越える分はこの小節に書かず、次の小節の先頭の "-" にする
+            // （後続の小節がない場合は "-" をそのまま並べ、長さを残す）
+            if (!chord.isRest && ci + 1 == chords.size() && usedTicks > barTicks && i + 1 < bars.size()) {
+                beats = std::max(1, bar.timeNumerator - startBeat);
+            }
+
+            if (chord.isRest && coveredBeats > 0) {
+                // 前の小節のカードに覆われた拍は "-"、残りは休符
+                const int dashes = std::min(coveredBeats, beats);
+                coveredBeats -= dashes;
+                for (int b = 0; b < beats; ++b) {
+                    if (b > 0) oss << " ";
+                    oss << (b < dashes ? "-" : "_");
+                }
+            } else {
+                coveredBeats = 0;
                 if (chord.isRest) {
                     oss << ((chord.rawText == "_" || chord.rawText.empty()) ? "_" : "R");
                 } else {
@@ -386,24 +498,31 @@ std::string ProgressionParser::Format(const std::vector<Bar>& bars, int barsPerL
                         oss << "/" << chord.bassName;
                     }
                 }
-                usedBeats += chord.durationBeats;
-                if (bar.chords.size() == 1 && chord.durationBeats >= bar.timeNumerator) {
+                if (chords.size() == 1 && beats == bar.timeNumerator) {
                     // 1コード1小節の場合は余計なハイフン不要
                 } else {
-                    for (int h = 1; h < chord.durationBeats; ++h) {
+                    for (int h = 1; h < beats; ++h) {
                         oss << (chord.isRest ? " _" : " -");
                     }
                 }
-                if (ci + 1 < bar.chords.size()) {
-                    oss << " ";
-                }
             }
-            if (usedBeats < bar.timeNumerator) {
-                for (int b = usedBeats; b < bar.timeNumerator; ++b) {
-                    oss << " _";
-                }
+            if (ci + 1 < chords.size()) {
+                oss << " ";
             }
-            oss << " ";
+        }
+        if (usedBeats < bar.timeNumerator) {
+            for (int b = usedBeats; b < bar.timeNumerator; ++b) {
+                oss << " _";
+            }
+        }
+        oss << " ";
+
+        if (!chords.back().isRest) {
+            coveredTicks = std::max(0, usedTicks - barTicks);
+        } else if (!hasChord && coveredTicks > barTicks) {
+            coveredTicks -= barTicks;
+        } else {
+            coveredTicks = 0;
         }
 
         countInLine++;

@@ -2748,6 +2748,103 @@ void TestMidiCrossBarTiming() {
     }
 }
 
+// 小節内コード列の比較（休符か否か・ルート名・長さ）
+static bool SameLayout(const std::vector<Bar>& a, const std::vector<Bar>& b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i) {
+        if (a[i].chords.size() != b[i].chords.size()) return false;
+        for (size_t j = 0; j < a[i].chords.size(); ++j) {
+            const ChordToken& x = a[i].chords[j];
+            const ChordToken& y = b[i].chords[j];
+            if (x.isRest != y.isRest || x.durationTicks != y.durationTicks) return false;
+            if (!x.isRest && x.rootName != y.rootName) return false;
+        }
+    }
+    return true;
+}
+
+void TestCrossBarTextRoundTrip() {
+    std::cout << "[TEST] Cross-bar card text round trip\n";
+
+    auto checkRoundTrip = [](const std::vector<Bar>& bars, const std::string& expected, const std::string& label) {
+        const std::string text = ProgressionParser::Format(bars);
+        TEST_ASSERT(text == expected, label + " format: " + text);
+        TEST_ASSERT(SameLayout(ProgressionParser::Parse(text), bars), label + " parse restores layout: " + text);
+    };
+
+    // 1. 5拍のカード
+    {
+        Bar b1 = MakeTickBar4(); b1.chords = { MakeTok("C", 2400) };
+        Bar b2 = MakeTickBar4(); b2.chords = { MakeRestTok(480), MakeTok("G", 1440) };
+        checkRoundTrip({ b1, b2 }, "| C | - G - - |", "Case 1");
+    }
+    // 2. 小節の途中から伸びるカード
+    {
+        Bar b1 = MakeTickBar4(); b1.chords = { MakeTok("C", 480), MakeTok("A", 1920) };
+        Bar b2 = MakeTickBar4(); b2.chords = { MakeRestTok(1920) };
+        checkRoundTrip({ b1, b2 }, "| C A - - | - _ _ _ |", "Case 2");
+    }
+    // 3. 3小節に渡るカード
+    {
+        Bar b1 = MakeTickBar4(); b1.chords = { MakeTok("C", 4320) };
+        Bar b2 = MakeTickBar4(); b2.chords = { MakeRestTok(1920) };
+        Bar b3 = MakeTickBar4(); b3.chords = { MakeRestTok(480), MakeTok("G", 1440) };
+        checkRoundTrip({ b1, b2, b3 }, "| C | - - - - | - G - - |", "Case 3");
+
+        // 覆われた拍数（テキスト欄からの追記で二重に数えないための基準）
+        const auto parsed = ProgressionParser::Parse("| C | - - - - | - G - - |");
+        TEST_ASSERT(TimelineEdit::IncomingCoverUntil(parsed, 1) == 1920, "Bar 2 is fully covered");
+        TEST_ASSERT(TimelineEdit::IncomingCoverUntil(parsed, 2) == 480, "Bar 3 is covered for one beat");
+    }
+    // 後続の小節がないカードも長さを保つ
+    {
+        Bar b1 = MakeTickBar4(); b1.chords = { MakeTok("C", 2400) };
+        checkRoundTrip({ b1 }, "| C - - - - |", "Overflow in last bar");
+    }
+    // 4. 末尾の "-" が小節を超える旧形式
+    {
+        const auto bars = ProgressionParser::Parse("| C A - - - | _ |");
+        TEST_ASSERT(bars.size() == 2 && bars[0].chords.size() == 2, "Legacy overflow parses into 2 bars");
+        TEST_ASSERT(bars[0].chords[0].durationTicks == 480 && bars[0].chords[1].durationTicks == 1920,
+                    "Legacy overflow keeps the spanning card length");
+    }
+    // 5. 直前にコードがない "-" は休符
+    {
+        const auto head = ProgressionParser::Parse("| - C - - |");
+        TEST_ASSERT(head[0].chords.size() == 2 && head[0].chords[0].isRest && head[0].chords[0].durationTicks == 480
+                    && head[0].chords[1].durationTicks == 1440, "Leading '-' at song head is a rest");
+        const auto afterRest = ProgressionParser::Parse("| C _ _ _ | - G - - |");
+        TEST_ASSERT(afterRest[0].chords[0].durationTicks == 480 && afterRest[1].chords[0].isRest,
+                    "Leading '-' after a rest does not extend the earlier chord");
+    }
+    // 6. 次小節がコードで始まる場合は小節線で切る
+    {
+        const auto bars = ProgressionParser::Parse("| C - - - - | G |");
+        TEST_ASSERT(bars[0].chords[0].durationTicks == 1920, "Explicit chord at bar head cuts the previous card");
+    }
+    // 7. 5個以上のコードは従来どおり1小節へ等分圧縮
+    {
+        const auto bars = ProgressionParser::Parse("| C D E F G |");
+        int total = 0;
+        for (const auto& c : bars[0].chords) total += c.durationTicks;
+        TEST_ASSERT(bars.size() == 1 && bars[0].chords.size() == 5 && total == 1920, "Five chords stay in one bar");
+    }
+    // 8. "%" は継続だけの小節を複製せず、跨ぎ分を切って複製する
+    {
+        const auto held = ProgressionParser::Parse("| C | - - - - | % |");
+        TEST_ASSERT(!held[2].chords[0].isRest && held[2].chords[0].rootName == "C", "'%' repeats the last chord bar");
+        const auto clipped = ProgressionParser::Parse("| C - - - - | % |");
+        TEST_ASSERT(clipped[1].chords[0].durationTicks == 1920, "'%' clips the overflow");
+    }
+    // 9. 空の小節は休符として書き、前のコードを伸ばさない
+    {
+        Bar b1 = MakeTickBar4(); b1.chords = { MakeTok("C", 1920) };
+        Bar b2 = MakeTickBar4();
+        const std::string text = ProgressionParser::Format({ b1, b2 });
+        TEST_ASSERT(text == "| C | _ |", "Empty bar is written as a rest: " + text);
+    }
+}
+
 int main() {
     std::cout << "========================================\n";
     std::cout << "ChordLaunch C++20 Core Test Suite\n";
@@ -2793,6 +2890,7 @@ int main() {
     TestHelpExamplesAndLayoutHelpers();
     TestSaveSafetyRegression();
     TestMidiCrossBarTiming();
+    TestCrossBarTextRoundTrip();
 
     std::cout << "========================================\n";
     std::cout << "Tests Passed: " << g_passCount << ", Failed: " << g_failCount << "\n";
