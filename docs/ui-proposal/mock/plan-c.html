@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head><meta charset="utf-8"><title>案C タブ化と挿入カーソル</title><link rel="stylesheet" href="theme.css"></head>
+<body>
+<div class="win">
+  <div class="menu"><span>ファイル(F)</span><span>編集(E)</span><span>表示(V)</span><span>再生(P)</span><span>ツール(T)</span></div>
+  <div class="bar" style="border-bottom:1px solid var(--border)">
+    <span class="btn"><b class="i-file">&#128459;</b>新規</span><span class="btn"><b class="i-file">&#128193;</b>開く</span><span class="btn"><b class="i-file">&#128427;</b>保存</span><span class="sep"></span>
+    <span class="btn">キー C &#9662;</span><span class="btn">メジャー &#9662;</span><span class="btn">BPM 120 &#8693;</span>
+    <span class="grow"></span>
+    <span class="btn"><b class="i-play">&#9632;</b></span><span class="btn play">&#9654; 再生</span><span class="btn counter">BAR 1 : 1</span><span class="btn"><b class="i-play">&#8635;</b></span>
+    <span class="grow"></span>
+    <span class="btn"><b class="i-out">&#10515;</b>MIDI書き出し</span><span class="btn on">&#8942;&#8942; DAWへドラッグ</span><span class="btn"><b class="i-aid">?</b>ヘルプ</span><span class="btn"><b class="i-aid">&#9881;</b>設定</span>
+  </div>
+  <div class="main">
+    <div class="left">
+      <div class="grid g3" id="ltab"></div>
+      <div class="note-text">クリックで試聴、ダブルクリックでカーソル位置に追加</div>
+      <div class="grid g3" id="ttab"></div>
+      <div class="grid g4" id="dia" style="grid-auto-rows:64px; font-size:15px"></div>
+    </div>
+    <div class="center">
+      <div class="tabs"><span class="tab on">Intro (C maj)</span><span class="tab">Verse (C maj)</span><span class="btn sm">＋ パート</span></div>
+      <div class="box" style="flex-direction:row; justify-content:center; margin:4px 8px; gap:24px">
+        <b>① コードを選ぶ</b><b>② 再生する (Space)</b><b>③ DAWへドラッグ</b><span class="note-text">×で閉じる</span>
+      </div>
+      <div id="tl" style="display:contents"></div>
+      <div class="dock"><div class="kb"></div><div class="grow"><b>挿入位置: 5小節 1拍</b><div class="note-text">タイムラインの空いた所をクリックで移動</div></div><span class="btn on">&#9000;</span><span class="lbl">横幅</span><span class="btn">−</span><span class="btn">＋</span></div>
+    </div>
+    <div class="right">
+      <div class="grid g3" id="rtab"></div>
+      <h4>次のコード候補</h4><div class="grid g4" id="next"></div>
+      <h4>借用コード</h4><div class="grid g3" id="borrow"></div>
+      <h4>繋ぎコード</h4><div class="grid g3" id="sec"></div>
+    </div>
+  </div>
+</div>
+<script src="common.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+$('ltab').innerHTML = btns(['ボタン', 'テキスト', 'ビルダー'], 0, '');
+$('ttab').innerHTML = btns(['3和音', '7th', 'その他 ▾'], 0);
+$('rtab').innerHTML = btns(['提案', 'テンプレート', '設定'], 0, '');
+$('dia').innerHTML = chips(DIATONIC);
+$('next').innerHTML = chips(NEXT);
+$('borrow').innerHTML = chips(BORROW);
+$('sec').innerHTML = chips([['A7', 'V7/ii'], ['B7', 'V7/iii'], ['D7', 'V7/V']]);
+$('tl').innerHTML = timeline({ end: true, cursor: true });
+</script>
+</body>
+</html>

@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head><meta charset="utf-8"><title>案B 再編とインスペクター</title><link rel="stylesheet" href="theme.css"></head>
+<body>
+<div class="win">
+  <div class="menu"><span>ファイル(F)</span><span>編集(E)</span><span>表示(V)</span><span>再生(P)</span><span>ツール(T)</span></div>
+  <div class="bar" style="border-bottom:1px solid var(--border)">
+    <span class="btn"><b class="i-file">&#128459;</b>新規</span><span class="btn"><b class="i-file">&#128193;</b>開く</span><span class="btn"><b class="i-file">&#128427;</b>保存</span>
+    <span class="grow"></span>
+    <span class="btn"><b class="i-play">&#9632;</b></span><span class="btn play">&#9654; 再生</span><span class="btn counter">BAR 1 : 1</span><span class="btn"><b class="i-play">&#8635;</b></span>
+    <span class="grow"></span>
+    <span class="btn"><b class="i-out">&#10515;</b>MIDI書き出し</span><span class="btn on">&#8942;&#8942; DAWへドラッグ</span><span class="btn"><b class="i-aid">?</b>ヘルプ</span><span class="btn"><b class="i-aid">&#9881;</b>設定</span>
+  </div>
+  <div class="main">
+    <div class="left">
+      <h4>ダイアトニックコード</h4>
+      <div class="grid g3" id="dtab"></div>
+      <div class="grid g4" id="dia"></div>
+      <h4>コード進行テキスト入力</h4>
+      <div class="edit">例: | C | G | Am | F |</div>
+      <span class="btn on">末尾に追加 (Ctrl+Enter)</span>
+      <h4>&#9662; カスタムコードビルダー</h4>
+      <div class="grid g6" id="roots"></div>
+      <div class="grid g4" id="suffix"></div>
+      <div class="grid g6" id="tension"></div>
+      <div class="row"><span class="btn">C</span><span class="btn on grow">このコードを追加</span></div>
+    </div>
+    <div class="center">
+      <div class="tabs"><span class="tab on">Intro (C maj)</span><span class="tab">Verse (C maj)</span><span class="btn sm">＋ パート</span><span class="grow"></span><span class="btn sm"><b class="i-src">&#9776;</b>全パート結合</span></div>
+      <div class="bar" style="border-bottom:1px solid var(--border)">
+        <span class="lbl">このパート</span><span class="btn">キー C &#9662;</span><span class="btn">メジャー &#9662;</span><span class="btn">BPM 120 &#8693;</span><span class="btn">TAP</span><span class="grow"></span><span class="btn">&#128279; 全パートに反映：オフ</span>
+      </div>
+      <div id="tl" style="display:contents"></div>
+      <div class="dock"><div class="kb"></div><span class="grow"></span><span class="btn on">&#9000;</span><span class="lbl">横幅</span><span class="btn">−</span><span class="btn">＋</span></div>
+    </div>
+    <div class="right">
+      <div class="box">
+        <h4>選択中のコード: G (V)</h4>
+        <div class="note-text">4拍 | G4 B4 D5</div>
+        <div class="row"><span class="lbl">転回</span><span class="btn sm on">基本</span><span class="btn sm">1</span><span class="btn sm">2</span><span class="btn sm">自動</span></div>
+        <div class="row"><span class="lbl">高さ</span><span class="btn sm">−1oct</span><span class="btn sm">+1oct</span><span class="lbl">ベース</span><span class="btn sm">なし &#9662;</span></div>
+        <div class="row"><span class="btn sm">分割 (B)</span><span class="btn sm">複製</span><span class="btn sm">削除</span></div>
+      </div>
+      <div class="box">
+        <h4>音と入力</h4>
+        <div class="row"><span class="btn sm grow">グランドピアノ &#9662;</span><span class="btn sm">基本形 &#9662;</span></div>
+        <div class="row"><span class="btn sm grow">ベースなし &#9662;</span><span class="btn sm">長さ 2拍 &#9662;</span><span class="btn sm">吸着 1拍 &#9662;</span></div>
+      </div>
+      <div class="row"><h4 class="grow">次のコード候補</h4><span class="btn sm on">3和音</span><span class="btn sm">7th</span></div>
+      <div class="grid g4" id="next"></div>
+      <h4>&#9662; 借用コード</h4><div class="grid g3" id="borrow"></div>
+      <div class="row"><h4 class="grow">定番テンプレート</h4><span class="btn sm">一覧を開く</span></div>
+      <div class="grid" id="tpl"></div>
+    </div>
+  </div>
+</div>
+<script src="common.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+$('dtab').innerHTML = btns(['3和音', '7th', 'その他 ▾'], 0);
+$('dia').innerHTML = chips(DIATONIC);
+$('roots').innerHTML = btns(['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'], 0);
+$('suffix').innerHTML = btns(['Maj', 'm', '7', 'Maj7', 'm7', 'm7b5', 'dim7', 'sus4'], 0);
+$('tension').innerHTML = btns(['なし', '9', 'b9', '#9', '11', '13'], 0);
+$('next').innerHTML = chips(NEXT);
+$('borrow').innerHTML = chips(BORROW);
+$('tpl').innerHTML = TEMPLATES.slice(0, 2).map(t => `<div class="tpl"><span>${t}</span><span class="btn sm">挿入</span></div>`).join('');
+$('tl').innerHTML = timeline({ cross: true, end: true });
+</script>
+</body>
+</html>

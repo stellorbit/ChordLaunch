@@ -1,0 +1,64 @@
+/* 色は 05-dark-mode.md の対応表と一致させる */
+:root {
+  --bg: #F6F5F8; --card: #FFFFFF; --active: #E0ECFA; --selected: #D1E3FD;
+  --border: #E2E4EA; --pill: #D1D5DB; --text: #1E293B; --sub: #64748B; --muted: #949EAD;
+  --action: #2563EB; --play: #16A34A; --warm: #B4531F; --playhead: #E63833;
+  --file: #8A5A2B; --aid: #64748B; --key-w: #FFFFFF; --key-b: #2E3036; --on: #FFFFFF;
+  --action-text: #2563EB;
+}
+:root.dark {
+  --bg: #26252B; --card: #302F36; --active: #33415C; --selected: #3A4D73;
+  --border: #45444D; --pill: #4E4D57; --text: #ECEAF0; --sub: #B6B3BF; --muted: #9B98A4;
+  --action: #3D6FD1; --play: #23824A; --warm: #E8935F; --playhead: #FF6B61; --action-text: #7AA7FF;
+  --file: #D9A877; --aid: #A3AFC2; --key-w: #D9D6DE; --key-b: #1B1A1F; --on: #FFFFFF;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: "BIZ UDPGothic", "Yu Gothic UI", sans-serif; background: var(--bg); color: var(--text); font-size: 12px; }
+.win { width: 1264px; height: 700px; display: flex; flex-direction: column; border: 1px solid var(--pill); background: var(--bg); overflow: hidden; }
+.menu { height: 22px; display: flex; gap: 18px; align-items: center; padding: 0 10px; background: var(--card); border-bottom: 1px solid var(--border); flex: none; }
+.bar { display: flex; align-items: center; gap: 4px; padding: 4px 12px; flex: none; white-space: nowrap; }
+.bar + .bar { border-top: 1px solid var(--pill); border-bottom: 1px solid var(--border); }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 26px; min-width: 26px; padding: 0 7px; border: 1px solid var(--border); border-radius: 5px; background: var(--card); color: var(--text); white-space: nowrap; }
+.btn.on { background: var(--action); border-color: var(--action); color: var(--on); }
+.btn.play { background: var(--play); border-color: var(--play); color: var(--on); }
+.btn.sm { height: 20px; font-size: 11px; }
+.lbl { color: var(--muted); margin: 0 2px; white-space: nowrap; }
+.sep { width: 1px; height: 20px; background: var(--pill); margin: 0 4px; flex: none; }
+.grow { flex: 1; }
+.i-file { color: var(--file); } .i-play { color: var(--play); } .i-out { color: var(--action); } .i-src { color: var(--warm); } .i-aid { color: var(--aid); }
+.on .i-out { color: var(--on); }
+.counter { width: 110px; justify-content: center; color: var(--action-text); border-color: var(--action); font-weight: bold; }
+.main { flex: 1; display: flex; min-height: 0; }
+.left { width: 270px; flex: none; border-right: 1px solid var(--border); padding: 6px 16px; display: flex; flex-direction: column; gap: 5px; }
+.right { width: 270px; flex: none; border-left: 1px solid var(--border); padding: 6px 12px; display: flex; flex-direction: column; gap: 5px; }
+.center { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+h4 { font-size: 12px; margin-top: 2px; }
+.grid { display: grid; gap: 4px; }
+.g3 { grid-template-columns: repeat(3, 1fr); } .g4 { grid-template-columns: repeat(4, 1fr); } .g6 { grid-template-columns: repeat(6, 1fr); }
+.chip { background: var(--card); border: 1px solid var(--border); border-radius: 6px; text-align: center; padding: 3px 0; font-weight: bold; }
+.chip small { display: block; font-weight: normal; color: var(--action-text); font-size: 10px; }
+.edit { border: 1px solid var(--pill); background: var(--card); height: 48px; border-radius: 4px; padding: 4px 6px; color: var(--muted); }
+.tabs { display: flex; gap: 3px; padding: 3px 8px 0; background: var(--card); border-bottom: 1px solid var(--border); height: 28px; flex: none; }
+.tab { border: 1px solid var(--border); border-bottom: 0; padding: 4px 14px; color: var(--sub); white-space: nowrap; }
+.tab.on { border-top: 3px solid var(--action); background: var(--bg); color: var(--action-text); padding-top: 2px; }
+.line { flex: 1; position: relative; min-height: 0; overflow: hidden; background-image: repeating-linear-gradient(90deg, var(--pill) 0 1px, transparent 1px 40px); }
+.ruler { height: 24px; display: flex; border-bottom: 1px solid var(--border); background: var(--card); flex: none; }
+.ruler span { width: 160px; flex: none; border-left: 1px solid var(--pill); padding: 4px; }
+.cards { position: absolute; top: 5px; left: 0; display: flex; }
+.cc { width: 156px; height: 62px; margin: 0 2px; border: 1px solid var(--pill); border-radius: 6px; background: var(--card); text-align: center; padding-top: 8px; font-size: 14px; font-weight: bold; position: relative; }
+.cc small { display: block; color: var(--action-text); font-size: 11px; font-weight: normal; margin-top: 6px; }
+:root.dark .cc.sel small { color: #A8C4FF; }
+.cc.cross { width: 316px; }
+.cc.sel { border: 2px solid var(--action); background: var(--selected); }
+.note { position: absolute; height: 12px; border-radius: 3px; background: var(--action); }
+.end { position: absolute; top: 0; bottom: 0; left: 640px; right: 0; border-left: 3px solid var(--warm); background: var(--border); opacity: .55; }
+.endlbl { position: absolute; left: 648px; top: 26px; color: var(--warm); font-weight: bold; }
+.cursor { position: absolute; top: 0; bottom: 0; width: 3px; background: var(--play); }
+.dock { height: 66px; flex: none; display: flex; align-items: center; gap: 12px; padding: 6px 12px; background: var(--card); border-top: 1px solid var(--border); }
+.kb { width: 300px; height: 52px; background: repeating-linear-gradient(90deg, var(--key-w) 0 13px, var(--pill) 13px 14px); position: relative; }
+.kb::after { content: ""; position: absolute; inset: 0 0 40% 0; background: repeating-linear-gradient(90deg, transparent 0 9px, var(--key-b) 9px 18px, transparent 18px 28px); }
+.row { display: flex; gap: 4px; align-items: center; }
+.tpl { display: flex; align-items: center; justify-content: space-between; border: 1px solid var(--border); background: var(--card); border-radius: 5px; padding: 1px 2px 1px 8px; height: 24px; }
+.box { border: 1px solid var(--border); border-radius: 6px; background: var(--card); padding: 6px; display: flex; flex-direction: column; gap: 4px; }
+.note-text { color: var(--sub); font-size: 11px; }

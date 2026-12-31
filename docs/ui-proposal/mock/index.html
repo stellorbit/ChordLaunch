@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>ChordLaunch UI案の比較</title>
+<link rel="stylesheet" href="theme.css">
+<style>
+  body { padding: 12px; }
+  .ctl { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; align-items: center; }
+  button.btn { cursor: pointer; font: inherit; }
+  .view { width: 100%; overflow: hidden; }
+  iframe { width: 1266px; height: 702px; border: 0; transform-origin: 0 0; }
+</style>
+</head>
+<body>
+<div class="ctl" id="pages">
+  <button class="btn" data-page="current">現行</button>
+  <button class="btn" data-page="plan-a">案A 変更最小</button>
+  <button class="btn" data-page="plan-b">案B 再編とインスペクター</button>
+  <button class="btn" data-page="plan-c">案C タブ化と挿入カーソル</button>
+  <button class="btn" data-page="dashboard">ダッシュボード</button>
+  <span class="sep"></span>
+  <button class="btn" id="light">ライト</button>
+  <button class="btn" id="dark">ダーク</button>
+</div>
+<p class="note-text" style="margin-bottom:8px">静的な見た目の比較用です。アイコンは代用の記号で、寸法と文字幅は実機と異なります。案Bは小節またぎカードの表示例を含みます。</p>
+<div class="view"><iframe id="frame" title="モック"></iframe></div>
+<script>
+'use strict';
+let page = 'current';
+let dark = false;
+const frame = document.getElementById('frame');
+const view = document.querySelector('.view');
+
+function fit() {
+  const scale = Math.min(1, view.clientWidth / 1266);
+  frame.style.transform = `scale(${scale})`;
+  view.style.height = `${702 * scale}px`;
+}
+function show() {
+  frame.src = `${page}.html${dark ? '#dark' : ''}`;
+  document.documentElement.classList.toggle('dark', dark);
+  document.querySelectorAll('[data-page]').forEach(b => b.classList.toggle('on', b.dataset.page === page));
+  document.getElementById('light').classList.toggle('on', !dark);
+  document.getElementById('dark').classList.toggle('on', dark);
+}
+document.querySelectorAll('[data-page]').forEach(b => b.addEventListener('click', () => { page = b.dataset.page; show(); }));
+document.getElementById('light').addEventListener('click', () => { dark = false; show(); });
+document.getElementById('dark').addEventListener('click', () => { dark = true; show(); });
+window.addEventListener('resize', fit);
+show();
+fit();
+</script>
+</body>
+</html>

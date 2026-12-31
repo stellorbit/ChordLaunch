@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head><meta charset="utf-8"><title>案A 変更最小</title><link rel="stylesheet" href="theme.css"></head>
+<body>
+<div class="win">
+  <div class="menu"><span>ファイル(F)</span><span>編集(E)</span><span>表示(V)</span><span>再生(P)</span><span>ツール(T)</span></div>
+  <div class="bar">
+    <span class="btn"><b class="i-file">&#128459;</b>新規</span><span class="btn"><b class="i-file">&#128193;</b>開く</span><span class="btn"><b class="i-file">&#128427;</b>保存</span>
+    <span class="btn"><b class="i-src">&#9776;</b>全パート結合</span><span class="grow"></span>
+    <span class="btn"><b class="i-play">&#9632;</b></span><span class="btn play">&#9654;</span><span class="btn counter">BAR 1 : 1</span><span class="btn"><b class="i-play">&#8635;</b></span>
+    <span class="grow"></span>
+    <span class="btn"><b class="i-out">&#10515;</b>MIDI書き出し</span><span class="btn on">&#8942;&#8942; DAWへドラッグ</span><span class="btn"><b class="i-src">&#10064;</b>テンプレート</span><span class="btn"><b class="i-aid">?</b>ヘルプ</span><span class="btn"><b class="i-aid">&#9881;</b>設定</span>
+  </div>
+  <div class="bar">
+    <span class="lbl">曲</span><span class="btn">キー C &#9662;</span><span class="btn">メジャー &#9662;</span><span class="btn">BPM 120 &#8693;</span><span class="btn">TAP</span><span class="sep"></span>
+    <span class="lbl">音</span><span class="btn">グランドピアノ &#9662;</span><span class="btn">基本形 &#9662;</span><span class="btn">ベースなし &#9662;</span><span class="sep"></span>
+    <span class="lbl">編集</span><span class="btn">長さ 2拍 &#9662;</span><span class="btn">吸着 1拍 &#9662;</span>
+    <span class="grow"></span><span class="btn">&#128279; 全パートに反映：オフ</span>
+  </div>
+  <div class="main">
+    <div class="left">
+      <h4>ダイアトニックコード</h4>
+      <div class="note-text">クリックで試聴、ダブルクリックで追加</div>
+      <div class="grid g3" id="dtab"></div>
+      <div class="grid g4" id="dia"></div>
+      <h4>コード進行テキスト入力</h4>
+      <div class="edit">例: | C | G | Am | F |</div>
+      <span class="btn on">末尾に追加 (Ctrl+Enter)</span>
+      <h4>&#9662; カスタムコードビルダー</h4>
+      <div class="grid g6" id="roots"></div>
+      <div class="grid g4" id="suffix"></div>
+      <div class="grid g6" id="tension"></div>
+      <div class="row"><span class="btn">C</span><span class="btn on grow">このコードを追加</span></div>
+    </div>
+    <div class="center">
+      <div class="tabs"><span class="tab on">Intro (C maj)</span><span class="tab">Verse (C maj)</span><span class="btn sm">＋ パート</span></div>
+      <div id="tl" style="display:contents"></div>
+      <div class="dock"><div class="kb"></div><div class="grow"><b>コード: G (V)</b><div class="note-text">長さ: 4拍 | 構成音: G4 B4 D5</div></div><span class="btn on">&#9000;</span><span class="lbl">横幅</span><span class="btn">−</span><span class="btn">＋</span></div>
+    </div>
+    <div class="right">
+      <div class="row"><h4 class="grow">コード提案</h4><span class="btn sm on">3和音</span><span class="btn sm">7th</span><span class="btn sm">閉じる</span></div>
+      <h4>&#9662; 次のコード候補</h4><div class="grid g4" id="next"></div>
+      <h4>&#9662; 借用コード</h4><div class="grid g3" id="borrow"></div>
+      <h4>&#9662; 定番テンプレート</h4>
+      <div class="note-text">行で試聴、「挿入」で追加</div>
+      <div class="grid" id="tpl"></div>
+    </div>
+  </div>
+</div>
+<script src="common.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+$('dtab').innerHTML = btns(['3和音', '7th', 'その他 ▾'], 0);
+$('dia').innerHTML = chips(DIATONIC);
+$('roots').innerHTML = btns(['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'], 0);
+$('suffix').innerHTML = btns(['Maj', 'm', '7', 'Maj7', 'm7', 'm7b5', 'dim7', 'sus4'], 0);
+$('tension').innerHTML = btns(['なし', '9', 'b9', '#9', '11', '13'], 0);
+$('next').innerHTML = chips(NEXT);
+$('borrow').innerHTML = chips(BORROW);
+$('tpl').innerHTML = TEMPLATES.map(t => `<div class="tpl"><span>${t}</span><span class="btn sm">挿入</span></div>`).join('');
+$('tl').innerHTML = timeline({ cross: false, end: true });
+</script>
+</body>
+</html>
