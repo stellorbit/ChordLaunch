@@ -162,7 +162,7 @@ void AppWindow::OnLButtonDown(float x, float y) {
             float sy = L.suffixY + static_cast<float>(i / 4) * (L.btnH + L.rowGap);
             if (PtInRectF(GridCellRect(pad, innerW, 4, i % 4, sy, L.btnH, L.gap), x, y)) {
                 m_customSuffix = suffixes[i];
-                if (!m_isMergedView && !m_isPlaying && pActive && m_selectedBarIndex >= 0 && m_selectedBarIndex < static_cast<int>(pActive->bars.size())) {
+                if (!m_isMergedView && !m_isPlaying && !m_selectionFromAdd && pActive && m_selectedBarIndex >= 0 && m_selectedBarIndex < static_cast<int>(pActive->bars.size())) {
                     auto& bar = pActive->bars[m_selectedBarIndex];
                     if (m_selectedChordIndex >= 0 && m_selectedChordIndex < static_cast<int>(bar.chords.size())) {
                         auto& selC = bar.chords[m_selectedChordIndex];
@@ -202,7 +202,7 @@ void AppWindow::OnLButtonDown(float x, float y) {
             float by = L.bassY + static_cast<float>(i / 4) * (L.btnH + L.rowGap);
             if (PtInRectF(GridCellRect(pad, innerW, 4, i % 4, by, L.btnH, L.gap), x, y)) {
                 m_customBass = (i == 0) ? PitchClass::Unknown : MusicEngine::NoteToPitch(bassNotes[i]);
-                if (!m_isMergedView && !m_isPlaying && pActive && m_selectedBarIndex >= 0 && m_selectedBarIndex < static_cast<int>(pActive->bars.size())) {
+                if (!m_isMergedView && !m_isPlaying && !m_selectionFromAdd && pActive && m_selectedBarIndex >= 0 && m_selectedBarIndex < static_cast<int>(pActive->bars.size())) {
                     auto& bar = pActive->bars[m_selectedBarIndex];
                     if (m_selectedChordIndex >= 0 && m_selectedChordIndex < static_cast<int>(bar.chords.size())) {
                         auto& selC = bar.chords[m_selectedChordIndex];
@@ -284,6 +284,7 @@ void AppWindow::OnLButtonDown(float x, float y) {
                 m_isMergedView = false;
                 m_partManager.AddPart("New Part");
                 ClearSelection(); // 前のパートの選択位置を持ち越さない
+                ResetViewForNewPart();
                 SyncTimelineToText();
                 InvalidateRect(m_hwnd, nullptr, FALSE);
                 return;
@@ -311,9 +312,11 @@ void AppWindow::OnLButtonDown(float x, float y) {
                         OpenRenamePartModal(static_cast<int>(i));
                         return;
                     }
+                    const bool partChanged = static_cast<int>(i) != m_partManager.GetActiveIndex();
                     m_isMergedView = false;
                     m_partManager.SetActiveIndex(static_cast<int>(i));
                     ClearSelection(); // 別パートの添字・tickを持ち越さない
+                    if (partChanged) ResetViewForNewPart();
                     SyncTimelineToText();
                     InvalidateRect(m_hwnd, nullptr, FALSE);
                     return;

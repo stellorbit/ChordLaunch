@@ -922,14 +922,24 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             }
             if (wmId == IDM_CTX_PART_DUP && m_contextPartIndex >= 0) {
                 PushUndo();
+                const std::string shownId = m_partManager.GetActivePart() ? m_partManager.GetActivePart()->id : std::string();
                 m_partManager.DuplicatePart(m_contextPartIndex);
+                if (m_partManager.GetActivePart() && m_partManager.GetActivePart()->id != shownId) {
+                    ClearSelection();
+                    ResetViewForNewPart();
+                }
                 SyncTimelineToText();
                 InvalidateRect(m_hwnd, nullptr, FALSE);
                 return 0;
             }
             if (wmId == IDM_CTX_PART_DEL && m_contextPartIndex >= 0) {
                 PushUndo();
+                const std::string shownId = m_partManager.GetActivePart() ? m_partManager.GetActivePart()->id : std::string();
                 m_partManager.RemovePart(m_contextPartIndex);
+                if (m_partManager.GetActivePart() && m_partManager.GetActivePart()->id != shownId) {
+                    ClearSelection();
+                    ResetViewForNewPart();
+                }
                 SyncTimelineToText();
                 InvalidateRect(m_hwnd, nullptr, FALSE);
                 return 0;

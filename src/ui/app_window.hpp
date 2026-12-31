@@ -288,6 +288,8 @@ private:
 
     // 選択解除・複数選択・コード単位のクリップボード
     void ClearSelection();
+    // 停止中に表示パートが変わったら、前のパートの横位置と再生位置を持ち越さない
+    void ResetViewForNewPart();
     int  PrimaryChordStartTick() const;               // 主選択コードの絶対開始tick（なし/休符は -1）
     std::vector<int> GetSelectedStartTicks() const;   // 複数選択があればそれ、なければ主選択のみ
     void ToggleChordSelection(int barIndex, int chordIndex); // Ctrl+クリック
@@ -530,6 +532,8 @@ private:
     float m_pixelsPerBeat = 64.0f;
     int   m_selectedBarIndex = -1;
     int   m_selectedChordIndex = -1;
+    // いまの選択が追加操作で自動的に付いたもの。ビルダーはこのカードを書き換えない（選び直すと解除）
+    bool  m_selectionFromAdd = false;
     std::vector<int> m_multiSelTicks;                    // 複数選択中コードの絶対開始tick（単一選択時は空）
     int   m_selAnchorTick = -1;                          // Shift範囲選択のアンカー
     std::vector<TimelineEdit::RangeItem> m_chordClipboard; // アプリ内コードクリップボード

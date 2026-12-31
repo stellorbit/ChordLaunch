@@ -7,6 +7,7 @@ namespace clp {
 void AppWindow::SelectChord(int barIndex, int chordIndex) {
     m_multiSelTicks.clear();
     m_selNotePc = -1; // ノートのフォーカスは、ノートをクリックした直後にだけ設定される
+    m_selectionFromAdd = false;
     m_selectedBarIndex = barIndex;
     m_selectedChordIndex = chordIndex;
     m_selAnchorTick = PrimaryChordStartTick();
@@ -71,6 +72,7 @@ void AppWindow::AppendChordToTimeline(const ChordToken& chord) {
     pActive->bars = std::move(res.bars);
     m_selectedBarIndex = res.selectedBar;
     m_selectedChordIndex = std::max(0, res.selectedChord);
+    m_selectionFromAdd = true;
     EnsureVisible(m_selectedBarIndex);
     SyncTimelineToText();
     InvalidateRect(m_hwnd, nullptr, FALSE);
@@ -179,6 +181,7 @@ bool AppWindow::AppendParsedBars(const std::vector<Bar>& parsed, int unitTicks) 
     if (lastBar >= 0) {
         m_selectedBarIndex = lastBar;
         m_selectedChordIndex = lastChord;
+        m_selectionFromAdd = true;
         EnsureVisible(m_selectedBarIndex);
     }
     return true;
@@ -606,6 +609,7 @@ void AppWindow::InsertChordAtTimelineX(const ChordToken& chord, float x, bool pu
     ChordToken placedChord = chord;
     placedChord.SetTicks(chordTicks);
     InsertChordAtTimelineTick(placedChord, targetBarIdx, snappedTick, pushUndo);
+    m_selectionFromAdd = true; // ドラッグでの追加
 }
 
 int AppWindow::TimelineTickFromX(float x, int gridTicks, int* outBar, int* outTickInBar, int* outBarTicks) const {
@@ -915,7 +919,15 @@ void AppWindow::RefreshPartDegrees(Part& part) {
     }
 }
 
+void AppWindow::ResetViewForNewPart() {
+    if (m_isPlaying) return; // 再生中は再生位置を追って表示する
+    m_playbackTick = 0.0;
+    m_lastSoundedChordUid = -1;
+    m_timelineScrollX = -kTimelineGutter;
+}
+
 void AppWindow::ClearSelection() {
+    m_selectionFromAdd = false;
     m_multiSelTicks.clear();
     m_selNotePc = -1;
     m_selectedBarIndex = -1;
@@ -977,6 +989,7 @@ void AppWindow::ToggleChordSelection(int barIndex, int chordIndex) {
     }
     m_multiSelTicks.push_back(tick);
 
+    m_selectionFromAdd = false;
     m_selectedBarIndex = barIndex;
     m_selectedChordIndex = chordIndex;
     m_selAnchorTick = tick;
@@ -1024,6 +1037,7 @@ void AppWindow::ExtendSelectionTo(int barIndex, int chordIndex) {
     }
     if (m_multiSelTicks.size() < 2) m_multiSelTicks.clear();
 
+    m_selectionFromAdd = false;
     m_selectedBarIndex = barIndex;
     m_selectedChordIndex = chordIndex;
     m_selAnchorTick = anchor;
@@ -1136,6 +1150,7 @@ void AppWindow::DoEditPaste() {
             m_selectedBarIndex = b;
             m_selectedChordIndex = c;
             m_selAnchorTick = pasted.front();
+            m_selectionFromAdd = true;
             EnsureVisible(b);
         }
         if (pasted.size() > 1) m_multiSelTicks = std::move(pasted);
@@ -2277,6 +2292,7 @@ void AppWindow::DoMergeAllToNewPart() {
 
     m_partManager.GetParts().push_back(newPart);
     m_partManager.SetActiveIndex(static_cast<int>(m_partManager.GetParts().size()) - 1);
+    ResetViewForNewPart();
 
     SyncTimelineToText();
     SetStatusMessage(TR(L"全パートを結合した複製を作りました: Full Song（元のパートとは連動しません）", L"Created a merged copy: Full Song (not linked to the original parts)"));
