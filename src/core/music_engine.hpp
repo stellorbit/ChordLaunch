@@ -22,6 +22,7 @@ class MusicEngine {
 public:
     static PitchClass NoteToPitch(std::string_view noteName);
     static std::string PitchToNote(PitchClass pitch, bool preferFlat = false);
+    static bool IsFlatKey(std::string_view keyRoot, MusicalMode mode);
     static std::string PitchToNoteForKey(PitchClass pitch, std::string_view keyRoot, MusicalMode mode);
 
     // パートタブ用のキー表記（例: "D maj", "D min"。他のモードは短い略称）
@@ -95,7 +96,6 @@ public:
 
 private:
     static std::vector<int> GetQualityIntervals(ChordQuality quality);
-    static bool IsFlatKey(std::string_view keyRoot, MusicalMode mode);
     static std::vector<ProgressionTemplate> s_userTemplates;
     static bool s_userTemplatesLoaded;
     static void LoadUserTemplates();

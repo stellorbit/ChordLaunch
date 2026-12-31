@@ -212,7 +212,8 @@ int TimelineEdit::SongTicks(const std::vector<Bar>& bars) {
     return total;
 }
 
-int TimelineEdit::AppendTick(const std::vector<Bar>& bars) {
+int TimelineEdit::AppendTick(const std::vector<Bar>& bars, bool forRest) {
+    if (!forRest && bars.size() == 1 && bars[0].chords.size() == 1 && bars[0].chords[0].isRest) return 0;
     int appendTick = 0;
     int barStart = 0;
     for (const auto& bar : bars) {
@@ -220,11 +221,66 @@ int TimelineEdit::AppendTick(const std::vector<Bar>& bars) {
         for (const auto& c : bar.chords) {
             const int d = (c.durationTicks > 0) ? c.durationTicks : (c.durationBeats * TICKS_PER_BEAT);
             local += d;
-            if (!c.isRest && d > 0) appendTick = std::max(appendTick, barStart + local);
+            const bool typedRest = c.isRest && !c.rawText.empty() && c.rawText != "_";
+            if ((!c.isRest || typedRest) && d > 0) appendTick = std::max(appendTick, barStart + local);
         }
         barStart += BarTicksOf(bar);
     }
     return appendTick;
+}
+
+void TimelineEdit::PlaceRest(std::vector<Bar>& bars, int startTick, int endTick, int numerator, int denominator) {
+    if (startTick < 0 || endTick <= startTick) return;
+    EnsureBarsCoverTick(bars, endTick, numerator, denominator);
+
+    int barStart = 0;
+    for (auto& bar : bars) {
+        const int barEnd = barStart + BarTicksOf(bar);
+        std::vector<ChordToken> out;
+        int tick = barStart;
+        // [from, to) の休符を、範囲の前後は元のまま、範囲内は "R" として書き出す
+        auto addRest = [&](const ChordToken& rest, int from, int to) {
+            const int s = std::max(from, startTick);
+            const int e = std::min(to, endTick);
+            if (s >= e) {
+                out.push_back(rest);
+                return;
+            }
+            if (s > from) {
+                ChordToken before = rest;
+                before.SetTicks(s - from);
+                out.push_back(before);
+            }
+            ChordToken typed = rest;
+            typed.rawText = "R";
+            typed.SetTicks(e - s);
+            out.push_back(typed);
+            if (to > e) {
+                ChordToken after = rest;
+                after.SetTicks(to - e);
+                out.push_back(after);
+            }
+        };
+        for (const auto& c : bar.chords) {
+            const int d = (c.durationTicks > 0) ? c.durationTicks : (c.durationBeats * TICKS_PER_BEAT);
+            if (c.isRest) addRest(c, tick, tick + d);
+            else out.push_back(c);
+            tick += d;
+        }
+        // 小節の長さに満たない分が範囲にかかる場合は、休符を補う
+        if (tick < barEnd && std::max(tick, startTick) < std::min(barEnd, endTick)) {
+            ChordToken blank;
+            blank.isRest = true;
+            blank.quality = ChordQuality::Rest;
+            blank.rootName = "R";
+            blank.degreeRoman = "R";
+            blank.rawText = "_";
+            blank.SetTicks(barEnd - tick);
+            addRest(blank, tick, barEnd);
+        }
+        bar.chords = std::move(out);
+        barStart = barEnd;
+    }
 }
 
 void TimelineEdit::EnsureBarsCoverTick(std::vector<Bar>& bars, int endTick, int numerator, int denominator) {

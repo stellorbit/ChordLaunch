@@ -270,7 +270,7 @@ private:
     void AuditionChord(const ChordToken& chord);
     void AppendChordToTimeline(const ChordToken& chord);
     // テンプレート進行を現在のパートへ展開する（各コードの音価は入力グリッド）
-    void ApplyTemplateProgression(const std::string& progression);
+    void ApplyTemplateProgression(const ProgressionTemplate& tmpl);
     // 解析済み小節を最後のコード（休符除く）の終端へ追記する。unitTicks<=0 なら解析結果の音価を保つ
     bool AppendParsedBars(const std::vector<Bar>& parsed, int unitTicks);
     void SyncTextToTimeline();

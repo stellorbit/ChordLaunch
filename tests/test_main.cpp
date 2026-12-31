@@ -1668,6 +1668,45 @@ void TestAppendTickAndEmptyPartAppend() {
     }
 }
 
+void TestTypedRestAndMinorTemplate() {
+    std::cout << "[TEST] Typed rests extend the song; major-degree templates in a minor key\n";
+
+    // 入力された休符（"R"）は追記位置に含め、曲末を越える分は小節を足す
+    Bar b1 = MakeTickBar4();
+    b1.chords.push_back(MakeTok("C", 1920));
+    std::vector<Bar> bars{ b1 };
+    TimelineEdit::PlaceRest(bars, 1920, 1920 + 960, 4, 4);
+    TEST_ASSERT(bars.size() == 2, "A rest past the end adds a bar");
+    TEST_ASSERT(TimelineEdit::AppendTick(bars) == 1920 + 960, "The next append follows the typed rest");
+    TimelineEdit::PlaceRest(bars, TimelineEdit::AppendTick(bars), TimelineEdit::AppendTick(bars) + 960, 4, 4);
+    TEST_ASSERT(bars.size() == 2 && TimelineEdit::AppendTick(bars) == 3840, "A second rest fills the same bar");
+    TEST_ASSERT(bars[0].chords[0].rootName == "C", "Chords are not changed");
+
+    // 休符だけの1小節: コードは先頭から、休符はその後ろへ足す
+    PartManager pm;
+    std::vector<Bar> blank = pm.AddPart("New Part").bars;
+    TEST_ASSERT(TimelineEdit::AppendTick(blank, true) == 0, "A rest in a blank part starts at bar 1");
+    TimelineEdit::PlaceRest(blank, 0, TICKS_PER_BAR_4_4, 4, 4);
+    TEST_ASSERT(TimelineEdit::AppendTick(blank) == 0, "A chord replaces a single full-bar rest");
+    TEST_ASSERT(TimelineEdit::AppendTick(blank, true) == TICKS_PER_BAR_4_4, "A second rest bar is added after it");
+
+    // Aマイナーの王道進行は Cメジャーと同じコードになる
+    const ProgressionTemplate royal{ "", "", "", "", "IVMaj7 V7 iiim7 vim7", "", false };
+    const auto minor = ProgressionParser::ParseTemplate(royal, "A", MusicalMode::NaturalMinor);
+    const auto major = ProgressionParser::ParseTemplate(royal, "C", MusicalMode::Major);
+    TEST_ASSERT(minor.size() == major.size() && !minor.empty(), "Same bar count");
+    for (size_t i = 0; i < minor.size() && i < major.size(); ++i) {
+        TEST_ASSERT(minor[i].chords[0].rootName == major[i].chords[0].rootName &&
+                    minor[i].chords[0].qualitySuffix == major[i].chords[0].qualitySuffix,
+                    "A minor reads major degrees from C");
+    }
+
+    // 短調の度数の定型は、短調の主音を基準にしたまま
+    const ProgressionTemplate aeolian{ "", "", "", "", "i bVII bVI bVII", "", false };
+    const auto a = ProgressionParser::ParseTemplate(aeolian, "A", MusicalMode::NaturalMinor);
+    TEST_ASSERT(!a.empty() && a[0].chords[0].rootName == "A", "Minor notation keeps the minor tonic");
+}
+
 void TestSyncopationPersistence() {
     std::cout << "[TEST] 26. Syncopated timing survives project save/load (bars array is authoritative)\n";
 
@@ -3072,6 +3111,7 @@ int main() {
     TestCrossBarDragAndRestNormalization();
     TestTimelineEditInsertAndResize();
     TestAppendTickAndEmptyPartAppend();
+    TestTypedRestAndMinorTemplate();
     TestSyncopationPersistence();
     TestOctaveAndGridSeparation();
     TestOneBarChordCrossBarInsertion();

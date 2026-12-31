@@ -354,14 +354,20 @@ constexpr float kTabPencilMinWidth = 60.0f;
 constexpr float kTabPencilWidth = 18.0f;
 
 // 下部の帯の操作ボタン。鍵盤表示中は上段に表示切替と横幅、下段に「先頭」「全体」を置く
+// 下段の鍵盤の幅。右側のコード情報（長さと構成音）が省略されない幅を残す
+inline float DockKeyboardWidth(float centerWidth) {
+    const float wide = std::min(360.0f, centerWidth * 0.45f);
+    return std::max(std::min(wide, centerWidth - 378.0f), std::min(wide, 180.0f));
+}
+
 struct DockControlRects { D2D1_RECT_F keyboard, zoomLabel, minus, plus, home, fit; };
 inline DockControlRects ComputeDockControls(float x, float y, float width, float height, bool keyboardShown) {
     const float right = x + width;
     const float zoomX = right - 84.0f;
     const float mainY = keyboardShown ? y + 8.0f : y + (height - 22.0f) * 0.5f;
     DockControlRects r{};
-    r.keyboard  = D2D1::RectF(right - 124.0f, mainY, right - 92.0f, mainY + 22.0f);
-    r.zoomLabel = D2D1::RectF(zoomX - 6.0f, mainY, zoomX + 22.0f, mainY + 22.0f);
+    r.keyboard  = D2D1::RectF(right - 136.0f, mainY, right - 104.0f, mainY + 22.0f);
+    r.zoomLabel = D2D1::RectF(zoomX - 18.0f, mainY, zoomX + 22.0f, mainY + 22.0f);
     r.minus     = D2D1::RectF(zoomX + 22.0f, mainY, zoomX + 46.0f, mainY + 22.0f);
     r.plus      = D2D1::RectF(zoomX + 50.0f, mainY, zoomX + 74.0f, mainY + 22.0f);
     if (keyboardShown) {
@@ -369,8 +375,8 @@ inline DockControlRects ComputeDockControls(float x, float y, float width, float
         r.home = D2D1::RectF(right - 102.0f, rowY, right - 58.0f, rowY + 22.0f);
         r.fit  = D2D1::RectF(right - 54.0f, rowY, right - 10.0f, rowY + 22.0f);
     } else {
-        r.home = D2D1::RectF(right - 220.0f, mainY, right - 176.0f, mainY + 22.0f);
-        r.fit  = D2D1::RectF(right - 172.0f, mainY, right - 128.0f, mainY + 22.0f);
+        r.home = D2D1::RectF(right - 232.0f, mainY, right - 188.0f, mainY + 22.0f);
+        r.fit  = D2D1::RectF(right - 184.0f, mainY, right - 140.0f, mainY + 22.0f);
     }
     return r;
 }

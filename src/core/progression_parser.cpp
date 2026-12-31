@@ -116,6 +116,39 @@ std::vector<std::string> ProgressionParser::TokenizeBar(std::string_view barCont
     return NormalizeTokens(rawTokens);
 }
 
+std::vector<Bar> ProgressionParser::ParseTemplate(const ProgressionTemplate& tmpl, std::string_view key, MusicalMode mode) {
+    const bool minorKey = mode == MusicalMode::NaturalMinor || mode == MusicalMode::HarmonicMinor ||
+                          mode == MusicalMode::MelodicMinor;
+    // 小文字の i（ii・iii・iv を除く）を含むものは、短調の度数で書かれている
+    bool minorNotation = false;
+    const std::string& prog = tmpl.progression;
+    for (size_t i = 0; i < prog.size(); ++i) {
+        const bool tokenStart = i == 0 || prog[i - 1] == ' ' || prog[i - 1] == '|';
+        if (tokenStart && prog[i] == 'i' && (i + 1 >= prog.size() || (prog[i + 1] != 'i' && prog[i + 1] != 'v'))) {
+            minorNotation = true;
+        }
+    }
+    // ユーザー定義は登録時のキー・旋法の度数のまま読む
+    if (!minorKey || tmpl.isUserCustom || minorNotation) return Parse(prog, key, mode);
+
+    PitchClass tonic = MusicEngine::NoteToPitch(key);
+    if (tonic == PitchClass::Unknown) tonic = PitchClass::C;
+    const PitchClass relative = static_cast<PitchClass>((static_cast<int>(tonic) + 3) % 12);
+    const std::string relativeKey = MusicEngine::PitchToNote(relative, MusicEngine::IsFlatKey(key, mode));
+
+    std::vector<Bar> bars = Parse(prog, relativeKey, MusicalMode::Major);
+    for (auto& bar : bars) {
+        for (auto& chord : bar.chords) {
+            if (chord.isRest) continue;
+            chord.degreeRoman = MusicEngine::CalculateDegree(chord.rootPitch, chord.quality, tonic, mode, chord.bassPitch);
+            // 保存データは rawText を現在のキーで読み直すため、度数ではなくコード名を残す
+            chord.rawText = chord.rootName + chord.qualitySuffix;
+            if (!chord.bassName.empty()) chord.rawText += "/" + chord.bassName;
+        }
+    }
+    return bars;
+}
+
 std::vector<Bar> ProgressionParser::Parse(
     std::string_view text,
     std::string_view defaultKey,

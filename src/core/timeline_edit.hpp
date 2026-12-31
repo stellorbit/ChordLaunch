@@ -16,8 +16,12 @@ public:
     // 複数小節の合計 tick（各小節の拍子ぶん）
     static int SongTicks(const std::vector<Bar>& bars);
 
-    // 追記位置: 最後のコード（休符を除く）の終端 tick。コードが無い（空・全休符）場合は 0
-    static int AppendTick(const std::vector<Bar>& bars);
+    // 追記位置: 最後のコードか入力された休符（"_" の空き以外）の終端 tick。どちらも無い場合は 0。
+    // 1小節まるごと休符だけのパートは、コードを足すときは先頭（0）、休符を足すとき（forRest）はその後ろ
+    static int AppendTick(const std::vector<Bar>& bars, bool forRest = false);
+
+    // [startTick, endTick) の休符を入力された休符（"R"）にする。曲末を越える分は小節を足す。コードは変えない
+    static void PlaceRest(std::vector<Bar>& bars, int startTick, int endTick, int numerator, int denominator);
 
     // 曲の長さが endTick に届くまで、指定拍子の休符小節を末尾へ足す（届いていれば何もしない）
     static void EnsureBarsCoverTick(std::vector<Bar>& bars, int endTick, int numerator, int denominator);

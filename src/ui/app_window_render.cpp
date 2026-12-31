@@ -1044,8 +1044,8 @@ void AppWindow::RenderBottomDock(float x, float y, float width, float height) {
     float inspX = x + 12.0f;
 
     if (m_showKeyboard) {
-        // 左側: コンパクト鍵盤プレビュー (幅 360px)
-        float kbWidth = std::min(360.0f, width * 0.45f);
+        // 左側: コンパクト鍵盤プレビュー (幅は最大 360px)
+        float kbWidth = DockKeyboardWidth(width);
         float kbX = x + 12.0f;
         float kbY = y + 6.0f;
         float kbH = height - 12.0f;
@@ -1131,12 +1131,13 @@ void AppWindow::RenderBottomDock(float x, float y, float width, float height) {
     }
 
     const DockControlRects dock = ComputeDockControls(x, y, width, height, m_showKeyboard);
-    const float rightControlsW = m_showKeyboard ? 132.0f : 228.0f;
+    const float rightControlsW = m_showKeyboard ? 144.0f : 240.0f;
     if (m_showKeyboard) {
         D2D1_RECT_F rcMainText = D2D1::RectF(inspX, y + 10.0f, x + width - rightControlsW, y + 32.0f);
         DrawTextEllipsis(mainChordText, m_pFontInspector, rcMainText, m_pBrushText, 0.0f);
 
-        D2D1_RECT_F rcDetails = D2D1::RectF(inspX, y + 34.0f, x + width - rightControlsW, y + 60.0f);
+        // 2段目の右側は「先頭」「全体」だけなので、その手前まで使う
+        D2D1_RECT_F rcDetails = D2D1::RectF(inspX, y + 34.0f, x + width - 108.0f, y + 60.0f);
         DrawTextEllipsis(detailsText, m_pFontInspector, rcDetails, m_pBrushTextMuted, 0.0f);
     } else {
         std::wstring combined = mainChordText + (detailsText.empty() ? L"" : (L"   |   " + detailsText));

@@ -1,5 +1,6 @@
 #pragma once
 #include "music_theory.hpp"
+#include "music_engine.hpp"
 #include <string>
 #include <vector>
 #include <string_view>
@@ -16,6 +17,9 @@ public:
         int defaultNumerator = 4,
         int defaultDenominator = 4
     );
+
+    // 定型進行の解析。短調で、長調の度数で書かれた内蔵テンプレートは平行長調で読み、度数は短調で付け直す
+    static std::vector<Bar> ParseTemplate(const ProgressionTemplate& tmpl, std::string_view key, MusicalMode mode);
 
     // 小節・コード列から標準テキストへの整形
     static std::string Format(

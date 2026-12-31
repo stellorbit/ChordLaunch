@@ -338,7 +338,7 @@ void AppWindow::OnLButtonDown(float x, float y) {
         float dockY = m_height - curDockH;
         if (y >= dockY && y <= m_height) {
             if (m_showKeyboard) {
-                float kbWidth = std::min(360.0f, centerW * 0.45f);
+                float kbWidth = DockKeyboardWidth(centerW);
                 float kbX = centerX + 12.0f;
                 float kbY = dockY + 6.0f;
                 float kbH = curDockH - 12.0f;
@@ -835,7 +835,7 @@ void AppWindow::HandleRightPaneClick(float x, float y) {
         if (pActive) {
             PushUndo();
             m_isMergedView = false;
-            ApplyTemplateProgression(templates[i].progression);
+            ApplyTemplateProgression(templates[i]);
             SyncTimelineToText();
             InvalidateRect(m_hwnd, nullptr, FALSE);
         }

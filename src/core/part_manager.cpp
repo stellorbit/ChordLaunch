@@ -174,7 +174,7 @@ Part& PartManager::AddPart(std::string_view name, std::string_view key, MusicalM
     p.timeNumerator = 4;
     p.timeDenominator = 4;
     // 新しいパートは全休符1小節で始める。小節が無いパートは読込時に既定進行が補われるため、休符を1小節持たせる
-    p.rawProgressionText = "| R - - - |";
+    p.rawProgressionText = "| _ - - - |"; // "_" は空き（入力した休符の "R" と区別する）
     p.bars = ProgressionParser::Parse(p.rawProgressionText, p.keyRoot, p.mode, p.timeNumerator, p.timeDenominator);
 
     m_parts.push_back(std::move(p));

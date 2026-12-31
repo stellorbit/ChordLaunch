@@ -60,7 +60,19 @@ void AppWindow::AppendChordToTimeline(const ChordToken& chord) {
     // 小節線を越えても1枚のまま保持され、曲末を越える分は休符小節が足される
     std::vector<Bar> work = pActive->bars;
     if (work.empty()) EnsureBarsCoverTick(work, 1);
-    const int appendTick = TimelineEdit::AppendTick(work);
+    const int appendTick = TimelineEdit::AppendTick(work, chord.isRest);
+
+    if (chord.isRest) {
+        PushUndo();
+        TimelineEdit::PlaceRest(work, appendTick, appendTick + addTicks, pActive->timeNumerator, pActive->timeDenominator);
+        m_isMergedView = false;
+        pActive->bars = std::move(work);
+        ClearSelection();
+        ScrollTimelineToTick(appendTick);
+        SyncTimelineToText();
+        InvalidateRect(m_hwnd, nullptr, FALSE);
+        return;
+    }
 
     ChordToken placed = chord;
     placed.SetTicks(addTicks);
@@ -78,11 +90,11 @@ void AppWindow::AppendChordToTimeline(const ChordToken& chord) {
     InvalidateRect(m_hwnd, nullptr, FALSE);
 }
 
-void AppWindow::ApplyTemplateProgression(const std::string& progression) {
+void AppWindow::ApplyTemplateProgression(const ProgressionTemplate& tmpl) {
     Part* pActive = m_partManager.GetActivePart();
     if (!pActive) return;
 
-    std::vector<Bar> parsed = ProgressionParser::Parse(progression, pActive->keyRoot, pActive->mode);
+    std::vector<Bar> parsed = ProgressionParser::ParseTemplate(tmpl, pActive->keyRoot, pActive->mode);
     AppendParsedBars(parsed, std::max(1, m_inputGridTicks));
 }
 
@@ -100,15 +112,18 @@ bool AppWindow::AppendParsedBars(const std::vector<Bar>& parsed, int unitTicks) 
         std::string keyChange;
         int coveredTicks = 0; // 前小節の跨ぎカードの音価に含まれる分（休符のみ）
         int barStartTick = 0; // 解析結果内の小節頭の位置（マーカー用）
+        bool restOnlyBar = false;
     };
     std::vector<Entry> entries;
     for (size_t bi = 0; bi < parsed.size(); ++bi) {
         const Bar& b = parsed[bi];
         int covered = TimelineEdit::IncomingCoverUntil(parsed, static_cast<int>(bi));
         bool first = true;
+        const bool restOnlyBar = std::all_of(b.chords.begin(), b.chords.end(), [](const ChordToken& t) { return t.isRest; });
         for (const auto& c : b.chords) {
             Entry e;
             e.chord = c;
+            e.restOnlyBar = restOnlyBar;
             if (first) {
                 e.sectionMarker = b.sectionMarker;
                 e.keyChange = b.keyChange;
@@ -130,12 +145,13 @@ bool AppWindow::AppendParsedBars(const std::vector<Bar>& parsed, int unitTicks) 
     // 続けて追記すれば、その都度後ろへ連結される。空・全休符のパートは先頭から入る
     std::vector<Bar> work = pActive->bars;
     if (work.empty()) EnsureBarsCoverTick(work, 1);
-    const int appendTick = TimelineEdit::AppendTick(work);
+    const int appendTick = TimelineEdit::AppendTick(work, entries.front().chord.isRest);
 
     std::vector<std::pair<int, const Entry*>> markerAt;
     int tick = appendTick;
     int lastBar = -1;
     int lastChord = 0;
+    int restStart = -1; // 末尾に続く、入力された休符の開始位置
     for (const auto& e : entries) {
         int span = unitTicks;
         if (span <= 0) {
@@ -160,8 +176,14 @@ bool AppWindow::AppendParsedBars(const std::vector<Bar>& parsed, int unitTicks) 
                 lastBar = res.selectedBar;
                 lastChord = std::max(0, res.selectedChord);
             }
+            restStart = -1;
+        } else if (span > 0 && restStart < 0 && (e.chord.rawText != "_" || e.restOnlyBar)) {
+            restStart = tick; // コードのある小節を埋める "_" は空きとして扱う
         }
         tick += span;
+    }
+    if (restStart >= 0) {
+        TimelineEdit::PlaceRest(work, restStart, tick, pActive->timeNumerator, pActive->timeDenominator);
     }
 
     for (const auto& m : markerAt) {
@@ -206,6 +228,21 @@ void AppWindow::InsertChordAtTimelineTick(const ChordToken& chord, int targetBar
 
     ChordToken placed = chord;
     placed.SetTicks(chordTicks);
+
+    if (placed.isRest) {
+        // 休符は末尾より後ろへ落とした場合だけ追加する（途中には割り込ませない）
+        if (absStart < TimelineEdit::AppendTick(work, true)) return;
+        if (pushUndo) {
+            PushUndo();
+        }
+        TimelineEdit::PlaceRest(work, absStart, absStart + chordTicks, pActive->timeNumerator, pActive->timeDenominator);
+        m_isMergedView = false;
+        pActive->bars = std::move(work);
+        ClearSelection();
+        SyncTimelineToText();
+        InvalidateRect(m_hwnd, nullptr, FALSE);
+        return;
+    }
 
     auto res = TimelineEdit::InsertChordSpan(work, placed, absStart);
     if (res.selectedBar < 0) return;
@@ -1425,6 +1462,7 @@ void AppWindow::AdvancePlayback(float deltaSeconds) {
             m_playAll = false;
             m_playbackTick = 0.0;
             m_lastSoundedChordUid = -1;
+            m_timelineScrollX = -kTimelineGutter;
             StopAllSound();
             InvalidateRect(m_hwnd, nullptr, FALSE);
             return;
@@ -1440,6 +1478,7 @@ void AppWindow::AdvancePlayback(float deltaSeconds) {
             m_lastSoundedChordUid = -1;
         } else {
             StopPlayback();
+            m_timelineScrollX = -kTimelineGutter; // 再生位置と表示を先頭へそろえる
             return;
         }
     }
@@ -1670,7 +1709,7 @@ void AppWindow::AuditionTemplate(const ProgressionTemplate& tmpl) {
     std::string key = pActive ? pActive->keyRoot : "C";
     MusicalMode mode = pActive ? pActive->mode : MusicalMode::Major;
 
-    auto bars = ProgressionParser::Parse(tmpl.progression, key, mode);
+    auto bars = ProgressionParser::ParseTemplate(tmpl, key, mode);
     if (!bars.empty()) {
         for (const auto& b : bars) {
             for (const auto& c : b.chords) {
@@ -1772,7 +1811,7 @@ bool AppWindow::DoFileNew() {
     emptyPart.timeNumerator = 4;
     emptyPart.timeDenominator = 4;
     // 小節が無いパートは読込時に既定進行が補われるため、休符を1小節持たせる
-    emptyPart.rawProgressionText = "| R - - - |";
+    emptyPart.rawProgressionText = "| _ - - - |";
     emptyPart.bars = ProgressionParser::Parse(emptyPart.rawProgressionText, emptyPart.keyRoot, emptyPart.mode,
                                               emptyPart.timeNumerator, emptyPart.timeDenominator);
     m_partManager.GetParts().push_back(emptyPart);

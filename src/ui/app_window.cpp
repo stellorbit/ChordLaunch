@@ -423,7 +423,7 @@ bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow) {
     emptyPart.timeNumerator = 4;
     emptyPart.timeDenominator = 4;
     // 小節が無いパートは読込時に既定進行が補われるため、休符を1小節持たせる
-    emptyPart.rawProgressionText = "| R - - - |";
+    emptyPart.rawProgressionText = "| _ - - - |";
     emptyPart.bars = ProgressionParser::Parse(emptyPart.rawProgressionText, emptyPart.keyRoot, emptyPart.mode,
                                               emptyPart.timeNumerator, emptyPart.timeDenominator);
     m_partManager.GetParts().push_back(emptyPart);
@@ -453,6 +453,11 @@ bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow) {
 int AppWindow::Run() {
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0)) {
+        // 入力欄の Ctrl は本体へ届かないため、「全パートに反映」の表示をここで更新する
+        if (msg.wParam == VK_CONTROL && msg.hwnd != m_hwnd &&
+            (msg.message == WM_KEYUP || (msg.message == WM_KEYDOWN && (msg.lParam & (1 << 30)) == 0))) {
+            InvalidateRect(m_hwnd, nullptr, FALSE);
+        }
         if (msg.message == WM_KEYDOWN) {
             bool isCtrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
             bool isShift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;

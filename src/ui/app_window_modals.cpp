@@ -1470,6 +1470,7 @@ bool AppWindow::OnModalClick(float x, float y) {
             if (PtInRectF(top.ja, x, y)) {
                 m_settingLanguage = 0;
                 I18n::SetLanguage(Language::Japanese);
+                m_statusMessage.clear(); // 前の言語の通知を残さない
                 RebuildMainMenu();
                 InvalidateRect(m_hwnd, nullptr, FALSE);
                 return true;
@@ -1477,6 +1478,7 @@ bool AppWindow::OnModalClick(float x, float y) {
             if (PtInRectF(top.en, x, y)) {
                 m_settingLanguage = 1;
                 I18n::SetLanguage(Language::English);
+                m_statusMessage.clear(); // 前の言語の通知を残さない
                 RebuildMainMenu();
                 InvalidateRect(m_hwnd, nullptr, FALSE);
                 return true;
@@ -1644,7 +1646,7 @@ bool AppWindow::OnModalClick(float x, float y) {
                     Part* pActive = m_partManager.GetActivePart();
                     if (pActive) {
                         PushUndo();
-                        ApplyTemplateProgression(tmpls[i].progression);
+                        ApplyTemplateProgression(tmpls[i]);
                         SyncTimelineToText();
                         m_isDirty = true;
                         UpdateWindowTitle();
