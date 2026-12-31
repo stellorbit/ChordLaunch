@@ -19,6 +19,9 @@ public:
     // 追記位置: 最後のコード（休符を除く）の終端 tick。コードが無い（空・全休符）場合は 0
     static int AppendTick(const std::vector<Bar>& bars);
 
+    // 曲の長さが endTick に届くまで、指定拍子の休符小節を末尾へ足す（届いていれば何もしない）
+    static void EnsureBarsCoverTick(std::vector<Bar>& bars, int endTick, int numerator, int denominator);
+
     // 指定小節の先頭が曲頭から何 tick か
     static int BarStartTick(const std::vector<Bar>& bars, int barIndex);
 

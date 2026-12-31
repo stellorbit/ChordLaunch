@@ -13,6 +13,7 @@ C++ 側の添字定義ヘッダ (src/ui/ui_icon_sheet.h) を出力する。
     resources/icons/ui_icons_24.png, ui_icons_48.png, ui_icons_96.png
     src/ui/ui_icon_sheet.h
 """
+import math
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -28,7 +29,7 @@ GRID = 96.0                 # 図形定義の座標系（96x96）
 # シート内の並び順。C++ の UiIcon 列挙と一致させる（ヘッダを自動生成）
 ICON_ORDER = (
     "play", "pause", "stop", "loop", "new", "open", "save", "midi",
-    "link", "settings", "help", "template", "dawdrag", "keyboard", "zoom",
+    "link", "settings", "help", "template", "dawdrag", "keyboard", "zoom", "merge",
 )
 
 
@@ -148,8 +149,10 @@ def draw_save(c):
 
 
 def draw_midi(c):
-    page(c)
-    note(c, 40, 68)
+    # 音符を下向き矢印で書き出す
+    note(c, 28, 70)
+    c.line([(70, 20), (70, 62)])
+    c.d.polygon(c.pts([(56, 56), (84, 56), (70, 78)]), fill=255)
 
 
 def draw_link(c):
@@ -162,9 +165,13 @@ def draw_link(c):
 
 
 def draw_settings(c):
-    for y, kx in ((26, 34), (48, 62), (70, 44)):
-        c.line([(14, y), (82, y)], w=c.sw * 0.8)
-        c.ellipse((kx - 9, y - 9, kx + 9, y + 9), fill=True)
+    # 歯車
+    for i in range(8):
+        a = math.radians(i * 45)
+        dx, dy = math.cos(a), math.sin(a)
+        c.line([(48 + 27 * dx, 48 + 27 * dy), (48 + 37 * dx, 48 + 37 * dy)], w=c.sw * 1.7)
+    c.ellipse((21, 21, 75, 75), w=c.sw * 1.2)
+    c.ellipse((38, 38, 58, 58))
 
 
 def draw_help(c):
@@ -175,10 +182,20 @@ def draw_help(c):
 
 
 def draw_template(c):
-    c.rrect((14, 14, 44, 44), 6, fill=True)
-    c.rrect((52, 14, 82, 44), 6)
-    c.rrect((14, 52, 44, 82), 6)
-    c.rrect((52, 52, 82, 82), 6)
+    # 重ねたカード
+    c.rrect((12, 34, 66, 84), 7)
+    c.line([(27, 23), (77, 23), (77, 70)])
+    c.line([(41, 12), (88, 12), (88, 57)])
+    c.line([(25, 51), (53, 51)])
+    c.line([(25, 66), (43, 66)])
+
+
+def draw_merge(c):
+    # 2本の帯が1本にまとまる
+    c.rrect((10, 12, 42, 30), 5, fill=True)
+    c.rrect((54, 12, 86, 30), 5, fill=True)
+    c.line([(26, 40), (48, 56), (70, 40)])
+    c.rrect((10, 66, 86, 84), 5, fill=True)
 
 
 def draw_dawdrag(c):
@@ -205,7 +222,7 @@ DRAWERS = {
     "new": draw_new, "open": draw_open, "save": draw_save, "midi": draw_midi,
     "link": draw_link, "settings": draw_settings, "help": draw_help,
     "template": draw_template, "dawdrag": draw_dawdrag, "keyboard": draw_keyboard,
-    "zoom": draw_zoom,
+    "zoom": draw_zoom, "merge": draw_merge,
 }
 
 

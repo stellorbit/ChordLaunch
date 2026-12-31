@@ -1,4 +1,5 @@
 #include "music_engine.hpp"
+#include "timeline_edit.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
@@ -948,6 +949,83 @@ std::vector<ChordToken> MusicEngine::GetModulationBorrowed(
         if (!dup) unique.push_back(c);
     }
     return unique;
+}
+
+namespace {
+
+// 2つの和音の音の移動量。各音から相手の最も近い音までの距離を、両方向で合計する
+double VoiceMovement(const std::vector<int>& from, const std::vector<int>& to) {
+    auto oneWay = [](const std::vector<int>& a, const std::vector<int>& b) {
+        int total = 0;
+        for (int n : a) {
+            int best = 128;
+            for (int m : b) best = std::min(best, std::abs(n - m));
+            total += best;
+        }
+        return total;
+    };
+    return static_cast<double>(oneWay(from, to) + oneWay(to, from));
+}
+
+} // namespace
+
+int MusicEngine::AutoVoiceBars(std::vector<Bar>& bars, const std::vector<int>& startTicks, int baseOctave, VoicingStyle voicing) {
+    constexpr double kCenterWeight = 0.5; // 音域が上下へ流れていかないようにする重み
+    const double center = 12.0 * (baseOctave + 1) + 7.0;
+
+    // 転回で動かないベース音は比較に含めない
+    auto upperNotes = [&](const ChordToken& chord) {
+        ChordToken probe = chord;
+        probe.bassPitch = PitchClass::Unknown;
+        return GetChordMidiNotes(probe, baseOctave, voicing, probe.inversion, 0);
+    };
+    auto centerDistance = [&](const std::vector<int>& notes) {
+        double sum = 0.0;
+        for (int n : notes) sum += n;
+        return std::abs(sum / static_cast<double>(notes.size()) - center);
+    };
+
+    int changed = 0;
+    std::vector<int> previous;
+    for (size_t bi = 0; bi < bars.size(); ++bi) {
+        int tick = TimelineEdit::BarStartTick(bars, static_cast<int>(bi));
+        for (ChordToken& chord : bars[bi].chords) {
+            const int start = tick;
+            tick += chord.durationTicks > 0 ? chord.durationTicks : chord.durationBeats * TICKS_PER_BEAT;
+            if (chord.isRest || chord.rootPitch == PitchClass::Unknown) continue;
+
+            const bool fixed = chord.inversion != 0 || chord.octaveOffset != 0 || chord.HasToneShift();
+            if (!fixed && std::find(startTicks.begin(), startTicks.end(), start) != startTicks.end()) {
+                // 直前のコードが無いときは基本形のまま、中央に近いオクターブだけを選ぶ
+                const int tones = static_cast<int>(upperNotes(chord).size());
+                const int inversions = previous.empty() ? 1 : std::clamp(tones, 1, 4);
+                ChordToken best = chord;
+                double bestCost = -1.0;
+                for (int octave : { 0, -1, 1 }) {
+                    for (int inversion = 0; inversion < inversions; ++inversion) {
+                        ChordToken candidate = chord;
+                        candidate.inversion = inversion;
+                        candidate.octaveOffset = octave;
+                        const std::vector<int> notes = upperNotes(candidate);
+                        if (notes.empty()) continue;
+                        const double cost = previous.empty()
+                            ? centerDistance(notes)
+                            : VoiceMovement(previous, notes) + kCenterWeight * centerDistance(notes);
+                        if (bestCost < 0.0 || cost < bestCost) {
+                            bestCost = cost;
+                            best = candidate;
+                        }
+                    }
+                }
+                if (best.inversion != chord.inversion || best.octaveOffset != chord.octaveOffset) {
+                    chord = best;
+                    ++changed;
+                }
+            }
+            previous = upperNotes(chord);
+        }
+    }
+    return changed;
 }
 
 std::vector<int> MusicEngine::GetChordMidiNotes(

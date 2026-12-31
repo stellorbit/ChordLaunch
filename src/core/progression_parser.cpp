@@ -30,6 +30,19 @@ bool ProgressionParser::IsRestToken(std::string_view token) {
            token == "_" || token == "." || token == "__" || token == "___" || token == "____";
 }
 
+std::vector<std::string> ProgressionParser::FindUnknownTokens(const std::vector<Bar>& bars) {
+    std::vector<std::string> unknown;
+    for (const auto& bar : bars) {
+        for (const auto& chord : bar.chords) {
+            if (chord.isRest || chord.rootPitch != PitchClass::Unknown || chord.rawText.empty()) continue;
+            if (std::find(unknown.begin(), unknown.end(), chord.rawText) == unknown.end()) {
+                unknown.push_back(chord.rawText);
+            }
+        }
+    }
+    return unknown;
+}
+
 std::vector<std::string> ProgressionParser::NormalizeTokens(const std::vector<std::string>& tokens) {
     std::vector<std::string> normalized;
 

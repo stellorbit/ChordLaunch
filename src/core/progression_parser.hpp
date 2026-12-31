@@ -23,6 +23,9 @@ public:
         int barsPerLine = 4
     );
 
+    // 解析結果のうち、ルート音を解釈できず無音になるコードの入力文字（出現順・重複なし）
+    static std::vector<std::string> FindUnknownTokens(const std::vector<Bar>& bars);
+
     // ハイフン連接トークン（例: "C---", "Fmaj7--"）の分離・正規化
     static std::vector<std::string> NormalizeTokens(const std::vector<std::string>& tokens);
 

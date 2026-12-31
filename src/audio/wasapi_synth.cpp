@@ -326,6 +326,11 @@ void WasapiSynth::SetMasterVolume(float vol) {
     m_masterVolume.store(std::clamp(vol, 0.0f, 1.0f));
 }
 
+void WasapiSynth::SetExternalSource(IAudioSource* source) {
+    std::lock_guard<std::mutex> lock(m_extMutex);
+    m_extSource = source;
+}
+
 void WasapiSynth::RenderLoop() {
     UINT32 bufferFrameCount = 0;
     if (FAILED(m_audioClient->GetBufferSize(&bufferFrameCount)) || bufferFrameCount == 0) return;
@@ -366,6 +371,26 @@ void WasapiSynth::RenderLoop() {
 
         float masterVol = m_masterVolume.load();
 
+        // 外部音源 (VST3 等) を先にレンダリングする。未設定のときは従来経路と同一の出力になる
+        bool hasExt = false;
+        {
+            std::lock_guard<std::mutex> extLock(m_extMutex);
+            if (m_extSource) {
+                m_extLeft.assign(numFramesAvailable, 0.0f);
+                m_extRight.assign(numFramesAvailable, 0.0f);
+                m_extSource->Render(m_extLeft.data(), m_extRight.data(), numFramesAvailable, m_sampleRate.load());
+                hasExt = true;
+            }
+        }
+        auto chanValue = [&](float dry, UINT32 i, WORD ch) -> float {
+            if (!hasExt) return dry;
+            float e = (ch == 0) ? m_extLeft[i] : (ch == 1) ? m_extRight[i] : 0.5f * (m_extLeft[i] + m_extRight[i]);
+            float s = dry + e * masterVol;
+            if (s > 0.7f) s = 0.7f + 0.25f * std::tanh((s - 0.7f) / 0.25f);
+            else if (s < -0.7f) s = -0.7f + 0.25f * std::tanh((s + 0.7f) / 0.25f);
+            return s;
+        };
+
         {
             std::lock_guard<std::mutex> lock(m_voiceMutex);
 
@@ -383,7 +408,7 @@ void WasapiSynth::RenderLoop() {
                     else if (sample < -0.7f) sample = -0.7f + 0.25f * std::tanh((sample + 0.7f) / 0.25f);
 
                     for (WORD ch = 0; ch < channels; ++ch) {
-                        *floatBuffer++ = sample;
+                        *floatBuffer++ = chanValue(sample, i, ch);
                     }
                 }
             } else if (bitsPerSample == 16) {
@@ -398,10 +423,8 @@ void WasapiSynth::RenderLoop() {
                     sample *= masterVol;
                     if (sample > 0.7f) sample = 0.7f + 0.25f * std::tanh((sample - 0.7f) / 0.25f);
                     else if (sample < -0.7f) sample = -0.7f + 0.25f * std::tanh((sample + 0.7f) / 0.25f);
-                    int16_t pcmVal = static_cast<int16_t>(std::clamp(sample * 32767.0f, -32767.0f, 32767.0f));
-
                     for (WORD ch = 0; ch < channels; ++ch) {
-                        *intBuffer++ = pcmVal;
+                        *intBuffer++ = static_cast<int16_t>(std::clamp(chanValue(sample, i, ch) * 32767.0f, -32767.0f, 32767.0f));
                     }
                 }
             } else if (bitsPerSample == 24) {
@@ -416,9 +439,8 @@ void WasapiSynth::RenderLoop() {
                     sample *= masterVol;
                     if (sample > 0.7f) sample = 0.7f + 0.25f * std::tanh((sample - 0.7f) / 0.25f);
                     else if (sample < -0.7f) sample = -0.7f + 0.25f * std::tanh((sample + 0.7f) / 0.25f);
-                    int32_t pcmVal = static_cast<int32_t>(std::clamp(sample * 8388607.0f, -8388607.0f, 8388607.0f));
-
                     for (WORD ch = 0; ch < channels; ++ch) {
+                        int32_t pcmVal = static_cast<int32_t>(std::clamp(chanValue(sample, i, ch) * 8388607.0f, -8388607.0f, 8388607.0f));
                         *byteBuffer++ = static_cast<BYTE>(pcmVal & 0xFF);
                         *byteBuffer++ = static_cast<BYTE>((pcmVal >> 8) & 0xFF);
                         *byteBuffer++ = static_cast<BYTE>((pcmVal >> 16) & 0xFF);
@@ -436,10 +458,8 @@ void WasapiSynth::RenderLoop() {
                     sample *= masterVol;
                     if (sample > 0.7f) sample = 0.7f + 0.25f * std::tanh((sample - 0.7f) / 0.25f);
                     else if (sample < -0.7f) sample = -0.7f + 0.25f * std::tanh((sample + 0.7f) / 0.25f);
-                    int32_t pcmVal = static_cast<int32_t>(std::clamp(sample * 2147483647.0f, -2147483647.0f, 2147483647.0f));
-
                     for (WORD ch = 0; ch < channels; ++ch) {
-                        *intBuffer++ = pcmVal;
+                        *intBuffer++ = static_cast<int32_t>(std::clamp(chanValue(sample, i, ch) * 2147483647.0f, -2147483647.0f, 2147483647.0f));
                     }
                 }
             }

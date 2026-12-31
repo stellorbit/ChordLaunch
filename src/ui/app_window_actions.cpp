@@ -39,12 +39,12 @@ void AppWindow::EnsureVisible(int barIndex) {
 
 void AppWindow::AuditionChord(const ChordToken& chord) {
     if (chord.isRest || chord.rootPitch == PitchClass::Unknown) {
-        m_synth.AllNotesOff();
+        StopAllSound();
         return;
     }
     auto notes = MusicEngine::GetChordMidiNotes(chord, m_baseOctave, m_selectedVoicing, chord.inversion, m_bassOctaveMode);
     if (!notes.empty()) {
-        m_synth.PlayChord(notes);
+        PlayOnActiveBackend(notes);
     }
 }
 
@@ -389,10 +389,49 @@ bool AppWindow::HitTestPianoRollNote(float x, float y, int& outBar, int& outChor
 // ---------------------------------------------------------------------------
 // ズーム・分割バー・ホバー説明
 // ---------------------------------------------------------------------------
+void AppWindow::ScrollTimelineToTick(int tick) {
+    const float barWidth = m_pixelsPerBeat * 4.0f;
+    const float targetX = static_cast<float>(tick) / static_cast<float>(TICKS_PER_BEAT) * m_pixelsPerBeat;
+    const float rightW = m_showRightPane ? m_rightPaneWidth : 0.0f;
+    const float viewWidth = m_width - m_leftPaneWidth - rightW;
+    if (targetX >= m_timelineScrollX + kTimelineGutter && targetX < m_timelineScrollX + viewWidth - barWidth * 0.25f) return;
+
+    Part* pActive = m_partManager.GetActivePart();
+    const size_t numBars = m_isMergedView ? m_partManager.GenerateMergedProgression().size() : (pActive ? pActive->bars.size() : 8);
+    const float maxScroll = std::max(0.0f, std::max<size_t>(numBars + 16, 64) * barWidth - viewWidth);
+    m_timelineScrollX = std::clamp(targetX - kTimelineGutter, -kTimelineGutter, maxScroll);
+    InvalidateRect(m_hwnd, nullptr, FALSE);
+}
+
+void AppWindow::ScrollTimelineToStart() {
+    RewindPlayback();
+    m_timelineScrollX = -kTimelineGutter; // 再生中も表示を先頭へ戻す
+    InvalidateRect(m_hwnd, nullptr, FALSE);
+}
+
+void AppWindow::FitTimelineToSong() {
+    Part* pActive = m_partManager.GetActivePart();
+    const std::vector<Bar> bars = m_isMergedView ? m_partManager.GenerateMergedProgression() : (pActive ? pActive->bars : std::vector<Bar>{});
+    if (bars.empty()) return;
+    // 画面上の小節幅は拍子によらず4拍分で描くため、小節数から求める
+    const float beats = static_cast<float>(bars.size()) * 4.0f;
+    const float rightW = m_showRightPane ? m_rightPaneWidth : 0.0f;
+    const float viewWidth = m_width - m_leftPaneWidth - rightW;
+    m_pixelsPerBeat = std::clamp((viewWidth - kTimelineGutter - 8.0f) / beats, kMinPixelsPerBeat, kMaxPixelsPerBeat);
+    m_timelineScrollX = -kTimelineGutter;
+    InvalidateRect(m_hwnd, nullptr, FALSE);
+}
+
+void AppWindow::SetSaveNotice(const std::wstring& msg) {
+    m_saveNotice = msg;
+    m_saveNoticeTime = std::chrono::steady_clock::now();
+    SetStatusMessage(msg);
+}
+
 void AppWindow::ZoomTimelineAt(int steps, float anchorX) {
     if (steps == 0 || m_pixelsPerBeat <= 0.0f) return;
     const float oldPpb = m_pixelsPerBeat;
-    const float newPpb = std::clamp(oldPpb + 8.0f * static_cast<float>(steps), 24.0f, 140.0f);
+    const float newPpb = std::clamp(oldPpb + 8.0f * static_cast<float>(steps), kMinPixelsPerBeat, kMaxPixelsPerBeat);
     if (newPpb == oldPpb) return;
 
     // アンカー位置の拍が画面上で動かないようにスクロール量を再計算する
@@ -428,12 +467,12 @@ void AppWindow::ScrollPianoRollV(int rows) {
 float AppWindow::TimelineAvailHeight() const {
     const float dockH = m_showKeyboard ? m_bottomDockHeight : 28.0f;
     const float scrollY = m_height - dockH - m_scrollBarHeight;
-    const float cardY = m_toolbarHeight + m_partTabHeight + m_rulerHeight;
+    const float cardY = m_toolbarHeight + m_partTabHeight + kPartBandHeight + m_rulerHeight;
     return std::max(120.0f, scrollY - cardY);
 }
 
 float AppWindow::SplitBarY() const {
-    return m_toolbarHeight + m_partTabHeight + m_rulerHeight + m_cardTrackHeight;
+    return m_toolbarHeight + m_partTabHeight + kPartBandHeight + m_rulerHeight + m_cardTrackHeight;
 }
 
 bool AppWindow::HitTestSplitBar(float x, float y) const {
@@ -449,7 +488,7 @@ bool AppWindow::HitTestTimelineCard(float x, float y, bool& outEdge) {
     const Part* pActive = m_partManager.GetActivePart();
     if (!pActive) return false;
 
-    const float cardY = m_toolbarHeight + m_partTabHeight + m_rulerHeight + 5.0f;
+    const float cardY = m_toolbarHeight + m_partTabHeight + kPartBandHeight + m_rulerHeight + 5.0f;
     const float cardH = m_cardTrackHeight - 10.0f;
     const float rightW = m_showRightPane ? m_rightPaneWidth : 0.0f;
     const float centerX = m_leftPaneWidth;
@@ -619,21 +658,7 @@ void AppWindow::EnsureBarsCoverTick(std::vector<Bar>& bars, int endTick) const {
     int numerator = (pActive && pActive->timeNumerator > 0) ? pActive->timeNumerator : 4;
     int denominator = (pActive && pActive->timeDenominator > 0) ? pActive->timeDenominator : 4;
 
-    while (TimelineEdit::SongTicks(bars) < endTick) {
-        Bar newBar;
-        newBar.barNumber = static_cast<int>(bars.size()) + 1;
-        newBar.timeNumerator = numerator;
-        newBar.timeDenominator = denominator;
-        ChordToken fullRest;
-        fullRest.isRest = true;
-        fullRest.quality = ChordQuality::Rest;
-        fullRest.rootName = "R";
-        fullRest.degreeRoman = "R";
-        fullRest.rawText = "_";
-        fullRest.SetTicks(newBar.GetTotalTicks());
-        newBar.chords.push_back(fullRest);
-        bars.push_back(std::move(newBar));
-    }
+    TimelineEdit::EnsureBarsCoverTick(bars, endTick, numerator, denominator);
 }
 
 void AppWindow::MoveChordToTimelineX(int srcBar, int srcChord, float x) {
@@ -689,14 +714,32 @@ void AppWindow::SyncTextToTimeline() {
     auto parsed = ProgressionParser::Parse(utf8, pActive->keyRoot, pActive->mode);
     if (parsed.empty()) return;
 
+    // 読めないコードがある場合は何も追加せず、欄の内容を残して知らせる
+    const auto unknown = ProgressionParser::FindUnknownTokens(parsed);
+    if (!unknown.empty()) {
+        constexpr size_t kMaxListed = 10;
+        std::wstring message = TR(L"次の入力はコードとして読めません。直してから追加してください。\n\n",
+                                  L"These entries are not chords. Fix them and append again.\n\n");
+        for (size_t i = 0; i < unknown.size() && i < kMaxListed; ++i) {
+            message += ToWString(unknown[i]) + L"  ";
+        }
+        if (unknown.size() > kMaxListed) message += L"...";
+        ShowMessage(message.c_str(), TR(L"コード進行テキスト入力", L"Chord Progression Input"), MB_OK | MB_ICONWARNING);
+        SetFocus(m_hwndEdit);
+        return;
+    }
+
     // テキストはタイムラインと同期しない入力専用欄。入力内容を最後のコード（休符を除く）の終端へ追記し、
     // 反映後に欄を空にする。空パートは1小節目から入る
     PushUndo();
+    const int appendStart = TimelineEdit::AppendTick(pActive->bars); // 追記前の末尾 = 追加した先頭
     if (!AppendParsedBars(parsed, 0)) {
         if (!m_undoStack.empty()) m_undoStack.pop_back();
         return;
     }
+    ScrollTimelineToTick(appendStart);
     SyncTimelineToText();
+    m_lastAppliedText.assign(text.c_str()); // 末尾の終端文字を含めない
     SetWindowTextW(m_hwndEdit, L"");
 
     InvalidateRect(m_hwnd, nullptr, FALSE);
@@ -759,6 +802,29 @@ void AppWindow::Redo() {
     m_isDirty = true;
     UpdateWindowTitle();
     SyncTimelineToText();
+    InvalidateRect(m_hwnd, nullptr, FALSE);
+}
+
+// 選択中のコードの転回とオクターブを自動で選ぶ（1回の「元に戻す」で戻せる）
+void AppWindow::AutoInvertSelection() {
+    Part* pActive = m_partManager.GetActivePart();
+    if (!pActive || m_isMergedView) return;
+    const std::vector<int> ticks = GetSelectedStartTicks();
+    if (ticks.empty()) {
+        SetStatusMessage(TR(L"コードを選んでください", L"Select chords first"));
+        return;
+    }
+    std::vector<Bar> bars = pActive->bars;
+    const int changed = MusicEngine::AutoVoiceBars(bars, ticks, m_baseOctave, m_selectedVoicing);
+    if (changed == 0) {
+        SetStatusMessage(TR(L"自動転回: 変更なし", L"Auto inversion: no change"));
+        return;
+    }
+    PushUndo();
+    pActive->bars = std::move(bars);
+    SyncTimelineToText();
+    if (const ChordToken* chord = InspectorChord()) AuditionChord(*chord);
+    SetStatusMessage(std::wstring(TR(L"自動転回: ", L"Auto inversion: ")) + std::to_wstring(changed) + TR(L"件", L""));
     InvalidateRect(m_hwnd, nullptr, FALSE);
 }
 
@@ -1192,7 +1258,7 @@ std::vector<ChordToken> AppWindow::BuildSecondaryList() const {
 void AppWindow::TogglePlayback() {
     if (m_isPlaying) {
         m_isPlaying = false;
-        m_synth.AllNotesOff();
+        StopAllSound();
     } else {
         m_isPlaying = true;
         m_lastPlaybackTime = std::chrono::steady_clock::now();
@@ -1242,7 +1308,7 @@ void AppWindow::TogglePlayback() {
 void AppWindow::RewindPlayback() {
     m_playbackTick = 0.0;
     m_lastSoundedChordUid = -1;
-    m_synth.AllNotesOff();
+    StopAllSound();
     if (m_isPlaying) {
         m_lastPlaybackTime = std::chrono::steady_clock::now();
     } else {
@@ -1254,11 +1320,36 @@ void AppWindow::RewindPlayback() {
     InvalidateRect(m_hwnd, nullptr, FALSE);
 }
 
+void AppWindow::ShowPartForPlayback(int index) {
+    m_isMergedView = false;
+    m_partManager.SetActiveIndex(index);
+    ClearSelection(); // 別パートの添字・tickを持ち越さない
+    SyncTimelineToText();
+    m_lastSoundedChordUid = -1;
+}
+
+void AppWindow::TogglePlayAll() {
+    if (m_playAll && m_isPlaying) {
+        StopPlayback();
+        return;
+    }
+    const int first = PartManager::NextPlayablePart(m_partManager.GetParts(), -1);
+    if (first < 0) {
+        SetStatusMessage(TR(L"再生できるコードがありません", L"Nothing to play"));
+        return;
+    }
+    StopPlayback();
+    ShowPartForPlayback(first);
+    m_playAll = true;
+    TogglePlayback();
+}
+
 void AppWindow::StopPlayback() {
     m_isPlaying = false;
+    m_playAll = false;
     m_playbackTick = 0.0;
     m_lastSoundedChordUid = -1;
-    m_synth.AllNotesOff();
+    StopAllSound();
     InvalidateRect(m_hwnd, nullptr, FALSE);
 }
 
@@ -1300,13 +1391,35 @@ void AppWindow::AdvancePlayback(float deltaSeconds) {
         m_partManager.GenerateMergedProgression() :
         (pActive ? pActive->bars : std::vector<Bar>{});
 
-    int totalSongTicks = 0;
-    for (const auto& b : currentBars) {
-        int barTicks = b.GetTotalTicks();
-        totalSongTicks += (barTicks > 0 ? barTicks : TICKS_PER_BAR_4_4);
-    }
+    auto songTicks = [](const std::vector<Bar>& bars) {
+        int total = 0;
+        for (const auto& b : bars) {
+            const int barTicks = b.GetTotalTicks();
+            total += (barTicks > 0 ? barTicks : TICKS_PER_BAR_4_4);
+        }
+        return total;
+    };
+    int totalSongTicks = songTicks(currentBars);
 
-    if (totalSongTicks > 0 && m_playbackTick >= totalSongTicks) {
+    if (m_playAll && !m_isMergedView && m_playbackTick >= totalSongTicks) {
+        // 通し再生: 次のパートの先頭へ移る（BPM は次の更新からそのパートの値）
+        int next = PartManager::NextPlayablePart(m_partManager.GetParts(), m_partManager.GetActiveIndex());
+        if (next < 0 && m_isLooping) next = PartManager::NextPlayablePart(m_partManager.GetParts(), -1);
+        if (next < 0) {
+            m_isPlaying = false; // 最後のパートを表示したまま止める
+            m_playAll = false;
+            m_playbackTick = 0.0;
+            m_lastSoundedChordUid = -1;
+            StopAllSound();
+            InvalidateRect(m_hwnd, nullptr, FALSE);
+            return;
+        }
+        ShowPartForPlayback(next);
+        m_playbackTick = 0.0;
+        pActive = m_partManager.GetActivePart();
+        currentBars = pActive ? pActive->bars : std::vector<Bar>{};
+        totalSongTicks = songTicks(currentBars);
+    } else if (totalSongTicks > 0 && m_playbackTick >= totalSongTicks) {
         if (m_isLooping) {
             m_playbackTick = std::fmod(m_playbackTick, static_cast<double>(totalSongTicks));
             m_lastSoundedChordUid = -1;
@@ -1350,7 +1463,7 @@ void AppWindow::AdvancePlayback(float deltaSeconds) {
     // コードが存在しない空白・休符区間に達した場合は確実に消音
     if (m_lastSoundedChordUid != -1) {
         m_lastSoundedChordUid = -1;
-        m_synth.AllNotesOff();
+        StopAllSound();
     }
 }
 
@@ -1398,7 +1511,7 @@ void AppWindow::SeekToTick(double tick, bool scrollToChord) {
     }
 
     if (!found) {
-        m_synth.AllNotesOff();
+        StopAllSound();
     }
 
     InvalidateRect(m_hwnd, nullptr, FALSE);
@@ -1453,7 +1566,6 @@ void AppWindow::TriggerAutoBackup() {
 void AppWindow::OpenTemplateEditor(bool isEdit) {
     m_tmplEditorOpen = true;
     m_tmplIsEditingExisting = isEdit;
-    m_tmplEditFocusField = 0;
 
     auto categories = MusicEngine::GetTemplateMajorCategories();
     std::string curCat = (m_selectedTmplCategoryIndex < static_cast<int>(categories.size())) ? categories[m_selectedTmplCategoryIndex] : "👤 ユーザー定義";
@@ -1473,11 +1585,13 @@ void AppWindow::OpenTemplateEditor(bool isEdit) {
         m_tmplEditProg = ToWString(curProg);
         m_tmplEditDesc = TR(L"ユーザー作成コード進行", L"User custom progression");
     }
+    SyncModalFields();
     InvalidateRect(m_hwnd, nullptr, FALSE);
 }
 
 void AppWindow::CloseTemplateEditor() {
     m_tmplEditorOpen = false;
+    SyncModalFields();
     InvalidateRect(m_hwnd, nullptr, FALSE);
 }
 
@@ -1496,6 +1610,7 @@ void AppWindow::SaveTemplateFromEditor() {
 
     MusicEngine::SaveUserTemplate(pt);
     m_tmplEditorOpen = false;
+    SyncModalFields();
 
     // カテゴリを「ユーザー定義」に切り替えて最新登録を表示
     auto categories = MusicEngine::GetTemplateMajorCategories();
@@ -1519,14 +1634,14 @@ void AppWindow::DeleteSelectedUserTemplate() {
     if (m_selectedTmplIndex < 0 || m_selectedTmplIndex >= static_cast<int>(tmpls.size())) return;
     const auto& t = tmpls[m_selectedTmplIndex];
     if (!t.isUserCustom) {
-        MessageBoxW(m_hwnd, TR(L"組み込みの定番テンプレートは削除できません。", L"Built-in templates cannot be deleted."), TR(L"情報", L"Information"), MB_OK | MB_ICONINFORMATION);
+        ShowMessage(TR(L"組み込みの定番テンプレートは削除できません。", L"Built-in templates cannot be deleted."), TR(L"情報", L"Information"), MB_OK | MB_ICONINFORMATION);
         return;
     }
 
     std::wstring confirmMsg = (m_settingLanguage == 1)
         ? (L"Delete template \"" + ToWString(t.name) + L"\"?")
         : (L"テンプレート「" + ToWString(t.name) + L"」を削除しますか？");
-    int ret = MessageBoxW(m_hwnd, confirmMsg.c_str(), TR(L"削除確認", L"Confirm Delete"), MB_YESNO | MB_ICONQUESTION);
+    int ret = ShowMessage(confirmMsg.c_str(), TR(L"削除確認", L"Confirm Delete"), MB_YESNO | MB_ICONQUESTION);
     if (ret == IDYES) {
         MusicEngine::DeleteUserTemplate(t.id);
         m_selectedTmplIndex = std::max(0, m_selectedTmplIndex - 1);
@@ -1559,8 +1674,7 @@ void AppWindow::AuditionTemplate(const ProgressionTemplate& tmpl) {
 bool AppWindow::ConfirmDiscardChanges() {
     if (!m_isDirty) return true;
 
-    int ret = MessageBoxW(
-        m_hwnd,
+    int ret = ShowMessage(
         TR(L"保存されていない変更があります。保存しますか？", L"There are unsaved changes. Save them?"),
         TR(L"未保存の変更", L"Unsaved Changes"),
         MB_YESNOCANCEL | MB_ICONQUESTION
@@ -1582,24 +1696,30 @@ bool AppWindow::CreateProjectFromDashboard() {
     while (!name.empty() && (name.back() == L'.' || name.back() == L' ')) name.pop_back();
 
     if (name.empty()) {
-        MessageBoxW(m_hwnd, TR(L"プロジェクト名を入力してください。", L"Enter a project name."), TR(L"新規プロジェクト", L"New Project"), MB_OK | MB_ICONWARNING);
+        ShowMessage(TR(L"プロジェクト名を入力してください。", L"Enter a project name."), TR(L"新規プロジェクト", L"New Project"), MB_OK | MB_ICONWARNING);
+        return false;
+    }
+    // 貼り付けでは入力時の除外が効かないため、ここでも確認する
+    if (name.find_first_of(L"\\/:*?\"<>|") != std::wstring::npos) {
+        ShowMessage(TR(L"プロジェクト名に次の文字は使えません。\n\\ / : * ? \" < > |", L"These characters are not allowed in a project name:\n\\ / : * ? \" < > |"),
+                    TR(L"新規プロジェクト", L"New Project"), MB_OK | MB_ICONWARNING);
         return false;
     }
     if (m_projectDirectory.empty()) {
-        MessageBoxW(m_hwnd, TR(L"保存先フォルダを指定してください。", L"Choose a save folder."), TR(L"新規プロジェクト", L"New Project"), MB_OK | MB_ICONWARNING);
+        ShowMessage(TR(L"保存先フォルダを指定してください。", L"Choose a save folder."), TR(L"新規プロジェクト", L"New Project"), MB_OK | MB_ICONWARNING);
         return false;
     }
 
     std::error_code ec;
     std::filesystem::create_directories(m_projectDirectory, ec);
     if (ec || !std::filesystem::is_directory(m_projectDirectory)) {
-        MessageBoxW(m_hwnd, TR(L"保存先フォルダを作成できません。", L"Cannot create the save folder."), TR(L"エラー", L"Error"), MB_OK | MB_ICONERROR);
+        ShowMessage(TR(L"保存先フォルダを作成できません。", L"Cannot create the save folder."), TR(L"エラー", L"Error"), MB_OK | MB_ICONERROR);
         return false;
     }
 
     std::filesystem::path target = std::filesystem::path(m_projectDirectory) / (name + L".chord");
     if (std::filesystem::exists(target)) {
-        int ret = MessageBoxW(m_hwnd, TR(L"同名のファイルが既に存在します。上書きしますか？", L"A file with the same name already exists. Overwrite?"),
+        int ret = ShowMessage(TR(L"同名のファイルが既に存在します。上書きしますか？", L"A file with the same name already exists. Overwrite?"),
                               TR(L"新規プロジェクト", L"New Project"), MB_YESNO | MB_ICONQUESTION);
         if (ret != IDYES) return false;
     }
@@ -1620,7 +1740,7 @@ bool AppWindow::CreateProjectFromDashboard() {
     }
     m_currentProjectPath.clear();
     UpdateWindowTitle();
-    MessageBoxW(m_hwnd, TR(L"プロジェクトの保存に失敗しました。", L"Failed to save project."), TR(L"エラー", L"Error"), MB_OK | MB_ICONERROR);
+    ShowMessage(TR(L"プロジェクトの保存に失敗しました。", L"Failed to save project."), TR(L"エラー", L"Error"), MB_OK | MB_ICONERROR);
     return false;
 }
 
@@ -1636,6 +1756,10 @@ bool AppWindow::DoFileNew() {
     emptyPart.bpm = 120;
     emptyPart.timeNumerator = 4;
     emptyPart.timeDenominator = 4;
+    // 小節が無いパートは読込時に既定進行が補われるため、休符を1小節持たせる
+    emptyPart.rawProgressionText = "| R - - - |";
+    emptyPart.bars = ProgressionParser::Parse(emptyPart.rawProgressionText, emptyPart.keyRoot, emptyPart.mode,
+                                              emptyPart.timeNumerator, emptyPart.timeDenominator);
     m_partManager.GetParts().push_back(emptyPart);
     m_partManager.SetActiveIndex(0);
     m_currentProjectPath.clear();
@@ -1661,9 +1785,9 @@ void AppWindow::DoFileSave() {
         m_isDirty = false;
         UpdateWindowTitle();
         AddRecentFile(m_currentProjectPath);
-        SetStatusMessage(TR(L"プロジェクトを保存しました", L"Project saved"));
+        SetSaveNotice(TR(L"プロジェクトを保存しました", L"Project saved"));
     } else {
-        MessageBoxW(m_hwnd, TR(L"プロジェクトの保存に失敗しました。", L"Failed to save project."), TR(L"エラー", L"Error"), MB_OK | MB_ICONERROR);
+        ShowMessage(TR(L"プロジェクトの保存に失敗しました。", L"Failed to save project."), TR(L"エラー", L"Error"), MB_OK | MB_ICONERROR);
     }
 }
 
@@ -1698,9 +1822,9 @@ void AppWindow::DoFileSaveAs() {
             m_isDirty = false;
             UpdateWindowTitle();
             AddRecentFile(m_currentProjectPath);
-            SetStatusMessage(TR(L"プロジェクトを別名で保存しました", L"Project saved as new file"));
+            SetSaveNotice(TR(L"プロジェクトを別名で保存しました", L"Project saved as new file"));
         } else {
-            MessageBoxW(m_hwnd, TR(L"プロジェクトの保存に失敗しました。", L"Failed to save project."), TR(L"エラー", L"Error"), MB_OK | MB_ICONERROR);
+            ShowMessage(TR(L"プロジェクトの保存に失敗しました。", L"Failed to save project."), TR(L"エラー", L"Error"), MB_OK | MB_ICONERROR);
         }
     }
 }
@@ -1738,6 +1862,7 @@ void AppWindow::DoFileOpen() {
             m_isDirty = false;
             // 別プロジェクトの編集履歴が混入しないよう Undo/Redo を破棄
             m_undoStack.clear();
+            m_playAll = false;
             m_redoStack.clear();
 
             SyncTimelineToText();
@@ -1746,7 +1871,7 @@ void AppWindow::DoFileOpen() {
             SetStatusMessage(std::wstring(TR(L"プロジェクトを開きました: ", L"Opened project: ")) + ToWString(m_projectTitle));
             InvalidateRect(m_hwnd, nullptr, FALSE);
         } else {
-            MessageBoxW(m_hwnd, TR(L"プロジェクトファイルの読み込みに失敗しました。", L"Failed to load project file."), TR(L"エラー", L"Error"), MB_OK | MB_ICONERROR);
+            ShowMessage(TR(L"プロジェクトファイルの読み込みに失敗しました。", L"Failed to load project file."), TR(L"エラー", L"Error"), MB_OK | MB_ICONERROR);
         }
     }
 }
@@ -1780,9 +1905,9 @@ void AppWindow::DoMidiSaveAs() {
                 saved = (wrote != FALSE) && (written == static_cast<DWORD>(bytes.size()));
             }
             if (saved) {
-                SetStatusMessage(TR(L"MIDIファイルを保存しました", L"MIDI file saved"));
+                SetSaveNotice(TR(L"MIDIファイルを保存しました", L"MIDI file saved"));
             } else {
-                MessageBoxW(m_hwnd, TR(L"MIDIファイルの保存に失敗しました。", L"Failed to save MIDI file."), TR(L"エラー", L"Error"), MB_OK | MB_ICONERROR);
+                ShowMessage(TR(L"MIDIファイルの保存に失敗しました。", L"Failed to save MIDI file."), TR(L"エラー", L"Error"), MB_OK | MB_ICONERROR);
             }
         }
     }
@@ -1930,7 +2055,7 @@ void AppWindow::OpenRecentFile(int index) {
     if (index < 0 || index >= static_cast<int>(m_recentFiles.size())) return;
     std::wstring path = m_recentFiles[index];
     if (!std::filesystem::exists(path)) {
-        MessageBoxW(m_hwnd, TR(L"指定されたプロジェクトファイルが見つかりません。", L"Project file not found."), TR(L"エラー", L"Error"), MB_OK | MB_ICONWARNING);
+        ShowMessage(TR(L"指定されたプロジェクトファイルが見つかりません。", L"Project file not found."), TR(L"エラー", L"Error"), MB_OK | MB_ICONWARNING);
         m_recentFiles.erase(m_recentFiles.begin() + index);
         SaveAppSettings();
         RebuildMainMenu();
@@ -1955,6 +2080,7 @@ void AppWindow::OpenRecentFile(int index) {
         m_isDirty = false;
         // 別プロジェクトの編集履歴が混入しないよう Undo/Redo を破棄
         m_undoStack.clear();
+        m_playAll = false;
         m_redoStack.clear();
 
         AddRecentFile(path);
@@ -1963,7 +2089,7 @@ void AppWindow::OpenRecentFile(int index) {
         SetStatusMessage(std::wstring(TR(L"プロジェクトを開きました: ", L"Opened project: ")) + ToWString(m_projectTitle));
         InvalidateRect(m_hwnd, nullptr, FALSE);
     } else {
-        MessageBoxW(m_hwnd, TR(L"プロジェクトファイルの読み込みに失敗しました。", L"Failed to load project file."), TR(L"エラー", L"Error"), MB_OK | MB_ICONERROR);
+        ShowMessage(TR(L"プロジェクトファイルの読み込みに失敗しました。", L"Failed to load project file."), TR(L"エラー", L"Error"), MB_OK | MB_ICONERROR);
     }
 }
 
@@ -1994,6 +2120,15 @@ void AppWindow::LoadAppSettings() {
                 else if (sub.find("true") != std::string::npos) m_autoBackupInProjectDir = true;
             }
         }
+
+        int themeMode = 0; // 項目が無ければ Windows に合わせる
+        size_t posTheme = content.find("\"themeMode\"");
+        if (posTheme != std::string::npos) {
+            size_t valPos = content.find(':', posTheme);
+            size_t digit = (valPos == std::string::npos) ? std::string::npos : content.find_first_not_of(" \t\r\n", valPos + 1);
+            if (digit != std::string::npos && content[digit] >= '0' && content[digit] <= '2') themeMode = content[digit] - '0';
+        }
+        m_themeMode = m_savedThemeMode = themeMode;
 
         m_projectDirectory = NormalizePathString(ToWString(UnescapeJson(FindJsonStr(content, "projectDirectory"))));
         m_autoBackupDirectory = NormalizePathString(ToWString(UnescapeJson(FindJsonStr(content, "autoBackupDirectory"))));
@@ -2063,6 +2198,7 @@ void AppWindow::SaveAppSettings() {
         ofs << "{\n";
         ofs << "  \"showDashboardOnStartup\": " << (m_showDashboardOnStartup ? "true" : "false") << ",\n";
         ofs << "  \"autoBackupInProjectDir\": " << (m_autoBackupInProjectDir ? "true" : "false") << ",\n";
+        ofs << "  \"themeMode\": " << m_themeMode << ",\n";
         ofs << "  \"projectDirectory\": \"" << EscapeJson(ToUtf8String(NormalizePathString(m_projectDirectory))) << "\",\n";
         ofs << "  \"autoBackupDirectory\": \"" << EscapeJson(ToUtf8String(NormalizePathString(m_autoBackupDirectory))) << "\",\n";
         ofs << "  \"recentFiles\": [\n";
@@ -2071,6 +2207,7 @@ void AppWindow::SaveAppSettings() {
         }
         ofs << "  ]\n";
         ofs << "}\n";
+        m_savedThemeMode = m_themeMode;
     } catch (...) {}
 }
 
@@ -2142,7 +2279,7 @@ void AppWindow::DoMergeAllToNewPart() {
     m_partManager.SetActiveIndex(static_cast<int>(m_partManager.GetParts().size()) - 1);
 
     SyncTimelineToText();
-    SetStatusMessage(TR(L"全体マージパートを新規作成しました: Full Song", L"Created merged part: Full Song"));
+    SetStatusMessage(TR(L"全パートを結合した複製を作りました: Full Song（元のパートとは連動しません）", L"Created a merged copy: Full Song (not linked to the original parts)"));
     InvalidateRect(m_hwnd, nullptr, FALSE);
 }
 
@@ -2266,7 +2403,6 @@ void AppWindow::CommitRenameModal() {
 
 void AppWindow::OpenDashboardModal() {
     m_dashboardSelectedRecentIndex = -1;
-    m_dashNameFocused = false;
     m_dashNewName = L"MyProgression";
     OpenModal(ModalType::Dashboard);
 }

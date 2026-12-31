@@ -87,6 +87,10 @@ public:
         int bassOctaveMode = 0
     );
 
+    // 選択範囲の自動転回。startTicks で指定したコードの転回とオクターブを、直前のコードからの移動が
+    // 小さくなる値へ書き換える。転回・オクターブ・音の移動を指定済みのコードは変えない。戻り値は変えた数
+    static int AutoVoiceBars(std::vector<Bar>& bars, const std::vector<int>& startTicks, int baseOctave, VoicingStyle voicing);
+
     static std::vector<std::string> GetCircleOfFifths(bool counterClockwise = false);
 
 private:

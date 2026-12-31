@@ -227,6 +227,24 @@ int TimelineEdit::AppendTick(const std::vector<Bar>& bars) {
     return appendTick;
 }
 
+void TimelineEdit::EnsureBarsCoverTick(std::vector<Bar>& bars, int endTick, int numerator, int denominator) {
+    while (SongTicks(bars) < endTick) {
+        Bar newBar;
+        newBar.barNumber = static_cast<int>(bars.size()) + 1;
+        newBar.timeNumerator = numerator > 0 ? numerator : 4;
+        newBar.timeDenominator = denominator > 0 ? denominator : 4;
+        ChordToken fullRest;
+        fullRest.isRest = true;
+        fullRest.quality = ChordQuality::Rest;
+        fullRest.rootName = "R";
+        fullRest.degreeRoman = "R";
+        fullRest.rawText = "_";
+        fullRest.SetTicks(newBar.GetTotalTicks());
+        newBar.chords.push_back(fullRest);
+        bars.push_back(std::move(newBar));
+    }
+}
+
 int TimelineEdit::BarStartTick(const std::vector<Bar>& bars, int barIndex) {
     int tick = 0;
     for (int i = 0; i < barIndex && i < static_cast<int>(bars.size()); ++i) {

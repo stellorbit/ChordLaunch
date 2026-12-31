@@ -6,6 +6,7 @@
 #include <atomic>
 #include <mutex>
 #include <cmath>
+#include "synth_backend.hpp"
 
 namespace clp {
 
@@ -162,20 +163,24 @@ struct Voice {
     }
 };
 
-class WasapiSynth {
+class WasapiSynth : public ISynthBackend {
 public:
     using Preset = SynthPreset;
 
     WasapiSynth();
-    ~WasapiSynth();
+    ~WasapiSynth() override;
 
     bool Initialize();
     void Shutdown();
 
-    void NoteOn(int note, float velocity = 0.85f);
-    void NoteOff(int note);
-    void PlayChord(const std::vector<int>& notes, float velocity = 0.85f);
-    void AllNotesOff();
+    void NoteOn(int note, float velocity = 0.85f) override;
+    void NoteOff(int note) override;
+    void PlayChord(const std::vector<int>& notes, float velocity = 0.85f) override;
+    void AllNotesOff() override;
+
+    // 外部音源 (VST3 等) をミックスへ加算する。nullptr で解除。解除後は Render が呼ばれないことを保証する。
+    void SetExternalSource(IAudioSource* source);
+    float GetSampleRate() const { return m_sampleRate.load(); }
 
     void SetPreset(SynthPreset preset);
     SynthPreset GetPreset() const { return m_currentPreset.load(); }
@@ -207,6 +212,11 @@ private:
     static constexpr size_t kMaxVoices = 32;
     Voice m_voices[kMaxVoices];
     std::mutex m_voiceMutex;
+
+    std::mutex m_extMutex;
+    IAudioSource* m_extSource = nullptr;
+    std::vector<float> m_extLeft;
+    std::vector<float> m_extRight;
 
     std::atomic<SynthPreset> m_currentPreset{SynthPreset::GrandPiano};
     std::atomic<float> m_masterVolume{0.85f};

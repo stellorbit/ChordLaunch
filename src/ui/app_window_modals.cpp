@@ -8,17 +8,11 @@ void AppWindow::RenderModal(float width, float height) {
     D2D1_RECT_F fullRc = D2D1::RectF(0, 0, width, height);
     m_pRenderTarget->FillRectangle(fullRc, m_pBrushModalBackdrop);
 
-    float cardW = (m_activeModal == ModalType::TapTempo || m_activeModal == ModalType::RenamePart) ? 480.0f
-                : ((m_activeModal == ModalType::About || m_activeModal == ModalType::Dashboard) ? std::min(560.0f, width - 40.0f) : std::min(740.0f, width - 40.0f));
-    float cardH = (m_activeModal == ModalType::RenamePart) ? 240.0f
-                : ((m_activeModal == ModalType::TapTempo) ? 320.0f
-                : ((m_activeModal == ModalType::Dashboard) ? std::min(480.0f, height - 40.0f)
-                : ((m_activeModal == ModalType::About) ? std::min(360.0f, height - 40.0f)
-                : ((m_activeModal == ModalType::Help) ? std::min(600.0f, height - 40.0f) : std::min(520.0f, height - 40.0f)))));
-    float cardX = (width - cardW) * 0.5f;
-    float cardY = (height - cardH) * 0.5f;
-
-    D2D1_RECT_F modalCardRc = D2D1::RectF(cardX, cardY, cardX + cardW, cardY + cardH);
+    const D2D1_RECT_F modalCardRc = GetModalCardRc(width, height);
+    const float cardX = modalCardRc.left;
+    const float cardY = modalCardRc.top;
+    const float cardW = modalCardRc.right - modalCardRc.left;
+    const float cardH = modalCardRc.bottom - modalCardRc.top;
     D2D1_ROUNDED_RECT modalRr = D2D1::RoundedRect(modalCardRc, 8.0f, 8.0f);
     m_pRenderTarget->FillRoundedRectangle(modalRr, m_pBrushCardBg);
     m_pRenderTarget->DrawRoundedRectangle(modalRr, m_pBrushBorder, 1.5f);
@@ -34,7 +28,7 @@ void AppWindow::RenderModal(float width, float height) {
     switch (m_activeModal) {
         case ModalType::Dashboard: {
             D2D1_RECT_F titleRc = D2D1::RectF(cardX + 20.0f, cardY + 10.0f, cardX + cardW - 50.0f, cardY + 36.0f);
-            DrawTextSafe(TR(L"スタートダッシュボード (Dashboard)", L"Dashboard"), m_pFontModalTitle, titleRc, m_pBrushText);
+            DrawTextSafe(TR(L"はじめる", L"Get Started"), m_pFontModalTitle, titleRc, m_pBrushText);
             RenderDashboardModal(bodyRc);
             break;
         }
@@ -114,37 +108,60 @@ void DrawCheckboxUI(
 
 } // namespace
 
+D2D1_RECT_F AppWindow::GetModalCardRc(float width, float height) const {
+    const float cardW = (m_activeModal == ModalType::TapTempo || m_activeModal == ModalType::RenamePart) ? 480.0f
+                      : ((m_activeModal == ModalType::About || m_activeModal == ModalType::Dashboard) ? std::min(560.0f, width - 40.0f) : std::min(740.0f, width - 40.0f));
+    const float cardH = (m_activeModal == ModalType::RenamePart) ? 240.0f
+                      : ((m_activeModal == ModalType::TapTempo) ? 320.0f
+                      : ((m_activeModal == ModalType::Dashboard) ? std::min(480.0f, height - 40.0f)
+                      : ((m_activeModal == ModalType::About) ? std::min(360.0f, height - 40.0f)
+                      : ((m_activeModal == ModalType::Help) ? std::min(600.0f, height - 40.0f) : std::min(520.0f, height - 40.0f)))));
+    const float cardX = (width - cardW) * 0.5f;
+    const float cardY = (height - cardH) * 0.5f;
+    return D2D1::RectF(cardX, cardY, cardX + cardW, cardY + cardH);
+}
+
+// 収まらない1行の文字は末尾を「…」にして左寄せで描く
+void AppWindow::DrawTextEllipsis(const std::wstring& text, IDWriteTextFormat* pFont, const D2D1_RECT_F& box, ID2D1Brush* pBrush, float padX) {
+    if (!pFont || !m_pDWriteFactory) return;
+    IDWriteInlineObject* pSign = nullptr;
+    m_pDWriteFactory->CreateEllipsisTrimmingSign(pFont, &pSign);
+    const DWRITE_TRIMMING trimming = { DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0 };
+    if (pSign) pFont->SetTrimming(&trimming, pSign);
+    DrawTextInBox(text, pFont, box, pBrush, padX);
+    const DWRITE_TRIMMING none = { DWRITE_TRIMMING_GRANULARITY_NONE, 0, 0 };
+    pFont->SetTrimming(&none, nullptr);
+    if (pSign) pSign->Release();
+}
+
 AppWindow::DashboardLayout AppWindow::GetDashboardLayout(const D2D1_RECT_F& rc) const {
     DashboardLayout L;
-    float curY = rc.top;
+    // 左列「新しく作る」と右列「開く」。主な操作は各列の下端にそろえる
+    const float colGap = 10.0f;
+    const float colW = (rc.right - rc.left - colGap) * 0.5f;
+    const float colBottom = rc.bottom - 44.0f;
+    L.newBox = D2D1::RectF(rc.left, rc.top, rc.left + colW, colBottom);
+    L.openBox = D2D1::RectF(rc.right - colW, rc.top, rc.right, colBottom);
 
-    // 1. 新規プロジェクト (名前 + 保存先 + 作成)
-    // 上から 名前 → 保存先 → 作成 の順に配置
-    L.newBox = D2D1::RectF(rc.left, curY, rc.right, curY + 128.0f);
-    float fieldL = rc.left + 14.0f + 52.0f;
-    float fieldR = rc.right - 14.0f - 80.0f;
-    L.nameBox = D2D1::RectF(fieldL, curY + 28.0f, rc.right - 14.0f, curY + 52.0f);
-    L.dirBox = D2D1::RectF(fieldL, curY + 60.0f, fieldR, curY + 84.0f);
-    L.browseBtn = D2D1::RectF(rc.right - 88.0f, curY + 60.0f, rc.right - 14.0f, curY + 84.0f);
-    L.createBtn = D2D1::RectF(rc.right - 124.0f, curY + 92.0f, rc.right - 14.0f, curY + 118.0f);
-    curY += 136.0f;
+    const float nl = L.newBox.left + 10.0f;
+    const float nr = L.newBox.right - 10.0f;
+    L.nameBox = D2D1::RectF(nl, rc.top + 52.0f, nr, rc.top + 78.0f);
+    L.dirBox = D2D1::RectF(nl, rc.top + 108.0f, nr - 76.0f, rc.top + 134.0f);
+    L.browseBtn = D2D1::RectF(nr - 70.0f, rc.top + 108.0f, nr, rc.top + 134.0f);
+    L.createBtn = D2D1::RectF(nr - 130.0f, colBottom - 36.0f, nr, colBottom - 10.0f);
 
-    // 2. 最近開いたファイル見出し + ファイルを開く
-    L.recentTitle = D2D1::RectF(rc.left + 4.0f, curY + 2.0f, rc.left + 250.0f, curY + 24.0f);
-    L.openFileBtn = D2D1::RectF(rc.right - 140.0f, curY, rc.right, curY + 24.0f);
-    curY += 28.0f;
-
-    // 3. 一覧
-    float listH = std::max(60.0f, rc.bottom - curY - 44.0f);
-    L.listBox = D2D1::RectF(rc.left, curY, rc.right, curY + listH);
-    float perItem = L.itemH + L.itemGap;
-    size_t fit = static_cast<size_t>(std::max(0.0f, std::floor((listH - 8.0f) / perItem)));
+    L.listBox = D2D1::RectF(L.openBox.left + 6.0f, rc.top + 32.0f, L.openBox.right - 6.0f, colBottom - 46.0f);
+    L.openFileBtn = D2D1::RectF(L.openBox.left + 10.0f, colBottom - 36.0f, L.openBox.left + 140.0f, colBottom - 10.0f);
+    L.openBtn = D2D1::RectF(L.openBox.right - 90.0f, colBottom - 36.0f, L.openBox.right - 10.0f, colBottom - 10.0f);
+    const float listH = L.listBox.bottom - L.listBox.top;
+    const float perItem = L.itemH + L.itemGap;
+    const size_t fit = static_cast<size_t>(std::max(0.0f, std::floor((listH - 8.0f) / perItem)));
     L.maxItems = std::min<size_t>(m_recentFiles.size(), fit);
 
-    // 4. フッター
-    L.checkbox = D2D1::RectF(rc.left + 6.0f, rc.bottom - 32.0f, rc.left + 196.0f, rc.bottom - 4.0f);
-    L.openBtn = D2D1::RectF(rc.right - 222.0f, rc.bottom - 34.0f, rc.right - 120.0f, rc.bottom);
-    L.closeBtn = D2D1::RectF(rc.right - 110.0f, rc.bottom - 34.0f, rc.right, rc.bottom);
+    // フッター
+    L.checkbox = D2D1::RectF(rc.left + 6.0f, rc.bottom - 32.0f, rc.left + 146.0f, rc.bottom - 4.0f);
+    L.licenseBtn = D2D1::RectF(rc.left + 152.0f, rc.bottom - 34.0f, rc.right - 158.0f, rc.bottom);
+    L.closeBtn = D2D1::RectF(rc.right - 150.0f, rc.bottom - 34.0f, rc.right, rc.bottom);
     return L;
 }
 
@@ -251,38 +268,36 @@ void AppWindow::DrawKeyCombo(const std::wstring& combo, float x, float cy, float
 void AppWindow::RenderDashboardModal(const D2D1_RECT_F& rc) {
     DashboardLayout L = GetDashboardLayout(rc);
 
-    // 1. 新規プロジェクト項目
+    // 左列: 新しく作る
     m_pRenderTarget->FillRoundedRectangle(D2D1::RoundedRect(L.newBox, 6.0f, 6.0f), m_pBrushBg);
     m_pRenderTarget->DrawRoundedRectangle(D2D1::RoundedRect(L.newBox, 6.0f, 6.0f), m_pBrushBorderLight, 1.0f);
+    DrawTextLeft(TR(L"新しく作る", L"Create new"), m_pFontCardTitle,
+                 D2D1::RectF(L.newBox.left + 10.0f, L.newBox.top + 6.0f, L.newBox.right - 10.0f, L.newBox.top + 26.0f), m_pBrushText);
 
-    D2D1_RECT_F nTitle = D2D1::RectF(rc.left + 14.0f, L.newBox.top + 5.0f, rc.left + 350.0f, L.newBox.top + 25.0f);
-    DrawTextLeft(TR(L"新規プロジェクト", L"New Project"), m_pFontCardTitle, nTitle, m_pBrushText);
+    DrawTextInBox(TR(L"名前", L"Name"), m_pFontInspector,
+                  D2D1::RectF(L.nameBox.left, L.nameBox.top - 20.0f, L.nameBox.right, L.nameBox.top - 2.0f), m_pBrushText, 0.0f);
+    DrawTextInBox(TR(L"保存先", L"Folder"), m_pFontInspector,
+                  D2D1::RectF(L.dirBox.left, L.dirBox.top - 20.0f, L.dirBox.right, L.dirBox.top - 2.0f), m_pBrushText, 0.0f);
 
-    D2D1_RECT_F nameLbl = D2D1::RectF(rc.left, L.nameBox.top, L.nameBox.left - 4.0f, L.nameBox.bottom);
-    DrawTextInBox(TR(L"名前", L"Name"), m_pFontInspector, nameLbl, m_pBrushText, 14.0f);
-    D2D1_RECT_F dirLbl = D2D1::RectF(rc.left, L.dirBox.top, L.dirBox.left - 4.0f, L.dirBox.bottom);
-    DrawTextInBox(TR(L"保存先", L"Folder"), m_pFontInspector, dirLbl, m_pBrushText, 14.0f);
-
+    const bool nameFocused = m_fields[FieldDashName] && GetFocus() == m_fields[FieldDashName];
     m_pRenderTarget->FillRoundedRectangle(D2D1::RoundedRect(L.nameBox, 4.0f, 4.0f), m_pBrushCardBg);
-    m_pRenderTarget->DrawRoundedRectangle(D2D1::RoundedRect(L.nameBox, 4.0f, 4.0f), m_dashNameFocused ? m_pBrushAccent : m_pBrushBorderLight, m_dashNameFocused ? 1.5f : 1.0f);
-    std::wstring nameText = m_dashNewName + (m_dashNameFocused ? L"|" : L"");
-    DrawTextInBox(nameText, m_pFontInspector, L.nameBox, m_pBrushText, 8.0f);
-
-    DrawButton(L.createBtn, TR(L"作成", L"Create"), IconType::None, false, false, true, Theme::AccentAction);
+    m_pRenderTarget->DrawRoundedRectangle(D2D1::RoundedRect(L.nameBox, 4.0f, 4.0f), nameFocused ? m_pBrushAccent : m_pBrushBorderLight, nameFocused ? 1.5f : 1.0f);
 
     m_pRenderTarget->FillRoundedRectangle(D2D1::RoundedRect(L.dirBox, 4.0f, 4.0f), m_pBrushCardBg);
     m_pRenderTarget->DrawRoundedRectangle(D2D1::RoundedRect(L.dirBox, 4.0f, 4.0f), m_pBrushBorderLight, 1.0f);
     std::wstring displayProjDir = m_projectDirectory.empty() ? TR(L"(未設定 - 参照...で指定)", L"(Not set - click Browse)") : m_projectDirectory;
-    DrawTextInBox(displayProjDir, m_pFontInspector, L.dirBox, m_projectDirectory.empty() ? m_pBrushTextMuted : m_pBrushText, 8.0f);
+    DrawTextEllipsis(displayProjDir, m_pFontInspector, L.dirBox, m_projectDirectory.empty() ? m_pBrushTextMuted : m_pBrushText, 8.0f);
     DrawButton(L.browseBtn, TR(L"参照...", L"Browse..."), IconType::None);
+    DrawButton(L.createBtn, TR(L"作成して開始", L"Create"), IconType::None, false, false, true, Theme::AccentAction);
 
-    // 2. 最近開いたファイル
-    DrawTextLeft(TR(L"最近開いたファイル", L"Recent Projects"), m_pFontCardTitle, L.recentTitle, m_pBrushText);
-    DrawButton(L.openFileBtn, TR(L"ファイルを開く...", L"Open File..."), IconType::None);
+    // 右列: 開く（最近開いたファイル）
+    m_pRenderTarget->FillRoundedRectangle(D2D1::RoundedRect(L.openBox, 6.0f, 6.0f), m_pBrushBg);
+    m_pRenderTarget->DrawRoundedRectangle(D2D1::RoundedRect(L.openBox, 6.0f, 6.0f), m_pBrushBorderLight, 1.0f);
+    DrawTextLeft(TR(L"開く", L"Open"), m_pFontCardTitle,
+                 D2D1::RectF(L.openBox.left + 10.0f, L.openBox.top + 6.0f, L.openBox.right - 10.0f, L.openBox.top + 26.0f), m_pBrushText);
+    DrawButton(L.openFileBtn, TR(L"ほかのファイル...", L"Other file..."), IconType::None);
 
-    float rListH = L.listBox.bottom - L.listBox.top;
-    m_pRenderTarget->FillRoundedRectangle(D2D1::RoundedRect(L.listBox, 6.0f, 6.0f), m_pBrushBg);
-    m_pRenderTarget->DrawRoundedRectangle(D2D1::RoundedRect(L.listBox, 6.0f, 6.0f), m_pBrushBorderLight, 1.0f);
+    const float rListH = L.listBox.bottom - L.listBox.top;
 
     if (m_recentFiles.empty()) {
         D2D1_RECT_F emptyRc = D2D1::RectF(L.listBox.left, L.listBox.top + rListH * 0.4f, L.listBox.right, L.listBox.top + rListH * 0.6f);
@@ -303,21 +318,30 @@ void AppWindow::RenderDashboardModal(const D2D1_RECT_F& rc) {
             std::wstring fDir = NormalizePathString(fp.parent_path().wstring());
 
             D2D1_RECT_F nameRc = D2D1::RectF(itemRc.left + 10.0f, itemRc.top + 4.0f, itemRc.right - 10.0f, itemRc.top + 24.0f);
-            DrawTextLeft(fName, m_pFontTab, nameRc, isSel ? m_pBrushAccent : m_pBrushText);
+            DrawTextEllipsis(fName, m_pFontTab, nameRc, isSel ? m_pBrushAccentTextSelected : m_pBrushText, 0.0f);
 
             D2D1_RECT_F dirRc = D2D1::RectF(itemRc.left + 10.0f, itemRc.top + 25.0f, itemRc.right - 10.0f, itemRc.bottom - 3.0f);
-            DrawTextSafe(fDir, m_pFontInspector, dirRc, m_pBrushTextMuted);
+            DrawTextEllipsis(fDir, m_pFontInspector, dirRc, isSel ? m_pBrushText : m_pBrushTextMuted, 0.0f);
         }
     }
 
     // 3. フッター
     DrawCheckboxUI(m_pRenderTarget, m_pFontInspector, m_pBrushText, m_pBrushBorderLight, m_pBrushAccent, L.checkbox, m_showDashboardOnStartup, TR(L"起動時に表示", L"Show on startup"));
 
+    // ライセンス: 現在のエディションを表示し、押すとライセンス画面 (トライアル開始・キー登録) を開く
+    std::wstring licEdition = L"Free";
+    if (m_license) {
+        if (m_license->GetEdition() == lic::Edition::Paid) licEdition = L"Paid";
+        else if (m_license->GetEdition() == lic::Edition::Trial) licEdition = L"Trial";
+        else if (m_license->GetEdition() == lic::Edition::Promo) licEdition = L"Promo";
+    }
+    DrawButton(L.licenseBtn, std::wstring(TR(L"ライセンス: ", L"License: ")) + licEdition, IconType::None);
+
     if (m_dashboardSelectedRecentIndex >= 0 && m_dashboardSelectedRecentIndex < static_cast<int>(m_recentFiles.size())) {
         DrawButton(L.openBtn, TR(L"開く", L"Open"), IconType::None, false, false, true, Theme::AccentAction);
     }
 
-    DrawButton(L.closeBtn, TR(L"閉じる", L"Close"), IconType::None);
+    DrawButton(L.closeBtn, TR(L"保存せずに試す", L"Try without saving"), IconType::None);
 }
 
 void AppWindow::RenderSettingsModal(const D2D1_RECT_F& rc) {
@@ -328,14 +352,16 @@ void AppWindow::RenderSettingsModal(const D2D1_RECT_F& rc) {
     m_pRenderTarget->FillRoundedRectangle(D2D1::RoundedRect(lBox, 6.0f, 6.0f), m_pBrushBg);
     m_pRenderTarget->DrawRoundedRectangle(D2D1::RoundedRect(lBox, 6.0f, 6.0f), m_pBrushBorderLight, 1.0f);
 
-    D2D1_RECT_F lTitle = D2D1::RectF(rc.left + 14.0f, curY + 16.0f, rc.left + 300.0f, curY + 36.0f);
-    DrawTextSafe(TR(L"表示言語 / Language", L"Display Language"), m_pFontCardTitle, lTitle, m_pBrushText);
+    const SettingsTopRects top = ComputeSettingsTopRects(rc);
+    D2D1_RECT_F lTitle = D2D1::RectF(rc.left + 14.0f, curY + 16.0f, rc.left + 140.0f, curY + 36.0f);
+    DrawTextSafe(TR(L"言語 / Language", L"Language"), m_pFontCardTitle, lTitle, m_pBrushText);
+    DrawButton(top.ja, L"日本語 (JP)", IconType::None, false, false, m_settingLanguage == 0);
+    DrawButton(top.en, L"English (US)", IconType::None, false, false, m_settingLanguage == 1);
 
-    D2D1_RECT_F bJa = D2D1::RectF(rc.right - 230.0f, curY + 12.0f, rc.right - 120.0f, curY + 42.0f);
-    DrawButton(bJa, L"日本語 (JP)", IconType::None, false, false, m_settingLanguage == 0);
-
-    D2D1_RECT_F bEn = D2D1::RectF(rc.right - 114.0f, curY + 12.0f, rc.right - 16.0f, curY + 42.0f);
-    DrawButton(bEn, L"English (US)", IconType::None, false, false, m_settingLanguage == 1);
+    DrawTextSafe(TR(L"テーマ", L"Theme"), m_pFontCardTitle, top.themeTitle, m_pBrushText);
+    DrawButton(top.themeSystem, TR(L"Windows に合わせる", L"Match Windows"), IconType::None, false, false, m_themeMode == 0);
+    DrawButton(top.themeLight, TR(L"明るい", L"Light"), IconType::None, false, false, m_themeMode == 1);
+    DrawButton(top.themeDark, TR(L"暗い", L"Dark"), IconType::None, false, false, m_themeMode == 2);
 
     curY += 62.0f;
 
@@ -446,7 +472,7 @@ void AppWindow::RenderTemplatesModal(const D2D1_RECT_F& rc) {
             m_pRenderTarget->FillRoundedRectangle(D2D1::RoundedRect(itRc, 4.0f, 4.0f), m_pBrushAccent);
         }
         std::wstring wCat = GetLocalizedCategoryName(categories[i], m_settingLanguage);
-        DrawTextSafe(wCat, m_pFontTab, itRc, isSel ? m_pBrushBg : m_pBrushText);
+        DrawTextSafe(wCat, m_pFontTab, itRc, isSel ? m_pBrushOnAccent : m_pBrushText);
     }
 
     // ---------------- 右側: テンプレート管理・一覧 ----------------
@@ -495,12 +521,12 @@ void AppWindow::RenderTemplatesModal(const D2D1_RECT_F& rc) {
         // コード進行表記
         D2D1_RECT_F pRc = D2D1::RectF(tRc.left + 10.0f, ty + 24.0f, textRight, ty + 42.0f);
         std::wstring progText = ToWString(tmpls[i].progression);
-        DrawTextSafe(progText, m_pFontInspector, pRc, m_pBrushAccent);
+        DrawTextSafe(progText, m_pFontInspector, pRc, isSel ? m_pBrushAccentTextSelected : m_pBrushAccentText);
 
         // 説明文
         D2D1_RECT_F dRc = D2D1::RectF(tRc.left + 10.0f, ty + 43.0f, textRight, ty + 62.0f);
         std::wstring descText = GetLocalizedTemplateDesc(tmpls[i], m_settingLanguage);
-        DrawTextSafe(descText, m_pFontInspector, dRc, m_pBrushTextMuted);
+        DrawTextSafe(descText, m_pFontInspector, dRc, isSel ? m_pBrushText : m_pBrushTextMuted);
 
         m_pRenderTarget->PopAxisAlignedClip();
 
@@ -541,8 +567,8 @@ void AppWindow::RenderTemplatesModal(const D2D1_RECT_F& rc) {
         // オーバーレイ背景
         m_pRenderTarget->FillRectangle(D2D1::RectF(rc.left - 20.0f, rc.top - 60.0f, rc.right + 20.0f, rc.bottom + 20.0f), m_pBrushModalBackdrop);
 
-        float formW = 520.0f;
-        float formH = 340.0f;
+        float formW = kTmplFormWidth;
+        float formH = kTmplFormHeight;
         float fx = (rc.left + rc.right - formW) * 0.5f;
         float fy = (rc.top + rc.bottom - formH) * 0.5f;
         D2D1_RECT_F formRc = D2D1::RectF(fx, fy, fx + formW, fy + formH);
@@ -557,26 +583,26 @@ void AppWindow::RenderTemplatesModal(const D2D1_RECT_F& rc) {
         // 1. テンプレート名
         D2D1_RECT_F lName = D2D1::RectF(fx + 20.0f, fy + 50.0f, fx + formW - 20.0f, fy + 68.0f);
         DrawTextSafe(TR(L"テンプレート名 (例: 王道サビ進行):", L"Template Name (e.g., Chorus Royal Road):"), m_pFontInspector, lName, m_pBrushTextMuted);
-        D2D1_RECT_F boxName = D2D1::RectF(fx + 20.0f, fy + 70.0f, fx + formW - 20.0f, fy + 102.0f);
+        const D2D1_RECT_F boxName = TemplateFieldRect(rc, 0);
+        const bool focusName = m_fields[FieldTmplName] && GetFocus() == m_fields[FieldTmplName];
         m_pRenderTarget->FillRoundedRectangle(D2D1::RoundedRect(boxName, 4.0f, 4.0f), m_pBrushCardBg);
-        m_pRenderTarget->DrawRoundedRectangle(D2D1::RoundedRect(boxName, 4.0f, 4.0f), (m_tmplEditFocusField == 0) ? m_pBrushAccent : m_pBrushBorderLight, (m_tmplEditFocusField == 0) ? 2.0f : 1.0f);
-        DrawTextInBox(m_tmplEditName.empty() ? TR(L"(名前を入力)", L"(Enter template name)") : m_tmplEditName, m_pFontButton, boxName, m_tmplEditName.empty() ? m_pBrushTextMuted : m_pBrushText, 8.0f);
+        m_pRenderTarget->DrawRoundedRectangle(D2D1::RoundedRect(boxName, 4.0f, 4.0f), focusName ? m_pBrushAccent : m_pBrushBorderLight, focusName ? 2.0f : 1.0f);
 
         // 2. コード進行
         D2D1_RECT_F lProg = D2D1::RectF(fx + 20.0f, fy + 112.0f, fx + formW - 20.0f, fy + 130.0f);
         DrawTextSafe(TR(L"コード進行 (例: | Fmaj7 | G7 | Em7 | Am7 |):", L"Progression (e.g., | Fmaj7 | G7 | Em7 | Am7 |):"), m_pFontInspector, lProg, m_pBrushTextMuted);
-        D2D1_RECT_F boxProg = D2D1::RectF(fx + 20.0f, fy + 132.0f, fx + formW - 20.0f, fy + 164.0f);
+        const D2D1_RECT_F boxProg = TemplateFieldRect(rc, 1);
+        const bool focusProg = m_fields[FieldTmplProg] && GetFocus() == m_fields[FieldTmplProg];
         m_pRenderTarget->FillRoundedRectangle(D2D1::RoundedRect(boxProg, 4.0f, 4.0f), m_pBrushCardBg);
-        m_pRenderTarget->DrawRoundedRectangle(D2D1::RoundedRect(boxProg, 4.0f, 4.0f), (m_tmplEditFocusField == 1) ? m_pBrushAccent : m_pBrushBorderLight, (m_tmplEditFocusField == 1) ? 2.0f : 1.0f);
-        DrawTextInBox(m_tmplEditProg.empty() ? TR(L"(コード進行を入力)", L"(Enter chord progression)") : m_tmplEditProg, m_pFontButton, boxProg, m_tmplEditProg.empty() ? m_pBrushTextMuted : m_pBrushAccent, 8.0f);
+        m_pRenderTarget->DrawRoundedRectangle(D2D1::RoundedRect(boxProg, 4.0f, 4.0f), focusProg ? m_pBrushAccent : m_pBrushBorderLight, focusProg ? 2.0f : 1.0f);
 
         // 3. 説明文
         D2D1_RECT_F lDesc = D2D1::RectF(fx + 20.0f, fy + 174.0f, fx + formW - 20.0f, fy + 192.0f);
         DrawTextSafe(TR(L"説明文 (任意):", L"Description (Optional):"), m_pFontInspector, lDesc, m_pBrushTextMuted);
-        D2D1_RECT_F boxDesc = D2D1::RectF(fx + 20.0f, fy + 194.0f, fx + formW - 20.0f, fy + 226.0f);
+        const D2D1_RECT_F boxDesc = TemplateFieldRect(rc, 2);
+        const bool focusDesc = m_fields[FieldTmplDesc] && GetFocus() == m_fields[FieldTmplDesc];
         m_pRenderTarget->FillRoundedRectangle(D2D1::RoundedRect(boxDesc, 4.0f, 4.0f), m_pBrushCardBg);
-        m_pRenderTarget->DrawRoundedRectangle(D2D1::RoundedRect(boxDesc, 4.0f, 4.0f), (m_tmplEditFocusField == 2) ? m_pBrushAccent : m_pBrushBorderLight, (m_tmplEditFocusField == 2) ? 2.0f : 1.0f);
-        DrawTextInBox(m_tmplEditDesc.empty() ? TR(L"(説明文を入力)", L"(Enter description)") : m_tmplEditDesc, m_pFontButton, boxDesc, m_tmplEditDesc.empty() ? m_pBrushTextMuted : m_pBrushText, 8.0f);
+        m_pRenderTarget->DrawRoundedRectangle(D2D1::RoundedRect(boxDesc, 4.0f, 4.0f), focusDesc ? m_pBrushAccent : m_pBrushBorderLight, focusDesc ? 2.0f : 1.0f);
 
         // フォームボタン (保存 / キャンセル)
         D2D1_RECT_F bFSave = D2D1::RectF(fx + formW - 140.0f, fy + formH - 46.0f, fx + formW - 20.0f, fy + formH - 14.0f);
@@ -595,7 +621,7 @@ void AppWindow::RenderAboutModal(const D2D1_RECT_F& rc) {
 
     std::wstring ver = std::wstring(TR(L"バージョン: ", L"Version: ")) + CHORDLAUNCH_VERSION_WSTR +
                        TR(L"（プレリリース）", L" (Pre-release)");
-    DrawTextSafe(ver, m_pFontModalTitle, D2D1::RectF(rc.left, y, rc.right, y + 24.0f), m_pBrushAccent);
+    DrawTextSafe(ver, m_pFontModalTitle, D2D1::RectF(rc.left, y, rc.right, y + 24.0f), m_pBrushAccentText);
     y += 24.0f;
 
     std::wstring build = std::wstring(TR(L"ビルド日付: ", L"Build date: ")) + L"" __DATE__;
@@ -609,7 +635,7 @@ void AppWindow::RenderAboutModal(const D2D1_RECT_F& rc) {
     y += 32.0f;
 
     DrawTextSafe(TR(L"生成AI使用表明", L"AI Usage Disclosure"), m_pFontModalTitle,
-                 D2D1::RectF(rc.left, y, rc.right, y + 24.0f), m_pBrushAccent);
+                 D2D1::RectF(rc.left, y, rc.right, y + 24.0f), m_pBrushAccentText);
     y += 24.0f;
     DrawTextSafe(
         TR(L"本ソフトのコード・ドキュメントは、生成AI（Gemini 4 Argon / Gemini 3.8 Flash / Claude Sonnet 5.5）を使用して作成・改修しています。",
@@ -680,7 +706,7 @@ void AppWindow::RenderHelpModal(const D2D1_RECT_F& rc) {
         };
         auto drawSimpleItem = [&](const InputItem& it) {
             D2D1_RECT_F cardRc = drawItemCard(it, 68.0f);
-            DrawTextInBox(it.example, m_pFontCardTitle, D2D1::RectF(cardRc.left, cardRc.top + 26.0f, cardRc.right, cardRc.top + 44.0f), m_pBrushAccent, 10.0f);
+            DrawTextInBox(it.example, m_pFontCardTitle, D2D1::RectF(cardRc.left, cardRc.top + 26.0f, cardRc.right, cardRc.top + 44.0f), m_pBrushAccentText, 10.0f);
             DrawTextInBox(it.desc, m_pFontInspector, D2D1::RectF(cardRc.left, cardRc.top + 46.0f, cardRc.right, cardRc.top + 64.0f), m_pBrushTextMuted, 10.0f);
             textY += 74.0f;
         };
@@ -718,8 +744,8 @@ void AppWindow::RenderHelpModal(const D2D1_RECT_F& rc) {
                 const bool head = (r == 0);
                 IDWriteTextFormat* f = head ? m_pFontInspector : m_pFontButton;
                 DrawTextInBox(numRows[r].kind, f, D2D1::RectF(tblLeft + colX[0], ry, tblLeft + colX[1], ry + tblRowH), m_pBrushText, 8.0f);
-                DrawTextInBox(numRows[r].input, f, D2D1::RectF(tblLeft + colX[1], ry, tblLeft + colX[2], ry + tblRowH), head ? m_pBrushText : m_pBrushAccent, 8.0f);
-                DrawTextInBox(numRows[r].result, f, D2D1::RectF(tblLeft + colX[2], ry, tblLeft + tblW, ry + tblRowH), head ? m_pBrushText : m_pBrushAccent, 8.0f);
+                DrawTextInBox(numRows[r].input, f, D2D1::RectF(tblLeft + colX[1], ry, tblLeft + colX[2], ry + tblRowH), head ? m_pBrushText : m_pBrushAccentText, 8.0f);
+                DrawTextInBox(numRows[r].result, f, D2D1::RectF(tblLeft + colX[2], ry, tblLeft + tblW, ry + tblRowH), head ? m_pBrushText : m_pBrushAccentText, 8.0f);
             }
             DrawTextInBox(TR(L"度数(1〜7)の直後に接尾辞を続けます。通常コード名と同じ行に混在できます (接尾辞の一覧は「数字接尾辞」タブ)。",
                              L"Follow the degree (1-7) with a suffix. Mixing with standard chord names on one line is fine (see the Numeric Suffixes tab)."),
@@ -784,8 +810,8 @@ void AppWindow::RenderHelpModal(const D2D1_RECT_F& rc) {
             const float ry = firstRowY + rowH * static_cast<float>(si + 1);
             DrawTextInBox(suffixes[si].suffix, m_pFontButton, D2D1::RectF(tblLeft + colX[0], ry, tblLeft + colX[1], ry + rowH), m_pBrushText, 8.0f);
             DrawTextInBox(suffixes[si].quality, m_pFontInspector, D2D1::RectF(tblLeft + colX[1], ry, tblLeft + colX[2], ry + rowH), m_pBrushText, 8.0f);
-            DrawTextInBox(suffixes[si].input, m_pFontButton, D2D1::RectF(tblLeft + colX[2], ry, tblLeft + colX[3], ry + rowH), m_pBrushAccent, 8.0f);
-            DrawTextInBox(suffixes[si].result, m_pFontButton, D2D1::RectF(tblLeft + colX[3], ry, tblLeft + tblW, ry + rowH), m_pBrushAccent, 8.0f);
+            DrawTextInBox(suffixes[si].input, m_pFontButton, D2D1::RectF(tblLeft + colX[2], ry, tblLeft + colX[3], ry + rowH), m_pBrushAccentText, 8.0f);
+            DrawTextInBox(suffixes[si].result, m_pFontButton, D2D1::RectF(tblLeft + colX[3], ry, tblLeft + tblW, ry + rowH), m_pBrushAccentText, 8.0f);
         }
         textY = firstRowY + rowH * static_cast<float>(tblRows) + 6.0f;
         DrawTextInBox(TR(L"接尾辞を省略した度数 (例: 1 5 6 4) は、キーのダイアトニックコードになります。",
@@ -835,7 +861,7 @@ void AppWindow::RenderHelpModal(const D2D1_RECT_F& rc) {
             }
             DrawTextSafe(symbols[si].symbol, m_pFontButton, D2D1::RectF(trRc.left + 8.0f, textY + 2.0f, trRc.left + col1W, textY + 20.0f), m_pBrushText);
             DrawTextSafe(symbols[si].meaning, m_pFontInspector, D2D1::RectF(trRc.left + col1W + 8.0f, textY + 2.0f, trRc.left + col1W + col2W, textY + 20.0f), m_pBrushText);
-            DrawTextSafe(symbols[si].example, m_pFontInspector, D2D1::RectF(trRc.left + col1W + col2W + 8.0f, textY + 2.0f, trRc.right - 8.0f, textY + 20.0f), m_pBrushAccent);
+            DrawTextSafe(symbols[si].example, m_pFontInspector, D2D1::RectF(trRc.left + col1W + col2W + 8.0f, textY + 2.0f, trRc.right - 8.0f, textY + 20.0f), m_pBrushAccentText);
             textY += 23.0f;
         }
     } else if (m_helpActiveTab == 3) {
@@ -863,7 +889,7 @@ void AppWindow::RenderHelpModal(const D2D1_RECT_F& rc) {
             { 1, L"[↑] / [↓]", TR(L"転回形を切替 (基本形→第1→第2→第3)", L"Cycle inversion (Root > 1st > 2nd > 3rd)") },
             { 1, L"[Ctrl] / [Shift] + [↑] / [↓]", TR(L"1オクターブ上 / 下へ移動", L"Move up / down one octave") },
 
-            { 2, L"[Ctrl] + [Enter]", TR(L"入力欄のコード進行をタイムラインへ反映", L"Apply the text box to the timeline") },
+            { 2, L"[Ctrl] + [Enter]", TR(L"入力欄のコード進行をタイムラインの末尾に追加", L"Append the text box to the timeline") },
             { 2, L"[Ctrl] + [Z]", TR(L"元に戻す (Undo)", L"Undo") },
             { 2, L"[Ctrl] + [Y]", TR(L"やり直し (Redo)", L"Redo") },
             { 2, L"[Ctrl] + [C]", TR(L"コピー", L"Copy") },
@@ -880,7 +906,7 @@ void AppWindow::RenderHelpModal(const D2D1_RECT_F& rc) {
             { 3, L"[Ctrl] + [Shift] + [S]", TR(L"名前を付けて保存", L"Save As") },
             { 3, L"[Ctrl] + [E]", TR(L"標準 MIDI ファイル (.mid) を書き出し", L"Export Standard MIDI File (.mid)") },
 
-            { 4, L"[Ctrl] + [T]", TR(L"テンプレート集を開く", L"Open templates") },
+            { 4, L"[Ctrl] + [T]", TR(L"テンプレートを開く", L"Open templates") },
             { 4, L"[Ctrl] + [H]", TR(L"このヘルプを開く", L"Open this help") },
             { 4, L"[Ctrl] + [+]", TR(L"タイムラインの横ズームイン", L"Zoom timeline in") },
             { 4, L"[Ctrl] + [-]", TR(L"タイムラインの横ズームアウト", L"Zoom timeline out") },
@@ -947,12 +973,13 @@ void AppWindow::RenderHelpModal(const D2D1_RECT_F& rc) {
             { 3, TR(L"マーカー 右クリック", L"Right-click marker"), TR(L"編集・削除 (追加は M キー)", L"Edit / delete (add with M)") },
             { 3, TR(L"パートタブ 右クリック", L"Right-click part tab"), TR(L"複製・削除・左右移動・名前変更", L"Duplicate, delete, move, rename") },
             { 3, TR(L"上段 新規/開く/保存", L"Top-left icons"), TR(L"新規作成 / 開く / 保存 (.chord)", L"New / Open / Save (.chord)") },
-            { 3, TR(L"MIDI保存 / DAWへドラッグ", L"Save MIDI / Drag to DAW"), TR(L"MIDI出力 / DAWへ直接ドラッグ", L"Export MIDI / drag into a DAW") },
+            { 3, TR(L"右の定番テンプレート", L"Quick templates (right)"), TR(L"行をクリックで試聴 / 「挿入」で末尾に追加", L"Click a row to audition / Add appends it") },
+            { 3, TR(L"MIDI書き出し / DAWへドラッグ", L"Export MIDI / Drag to DAW"), TR(L"MIDI出力 / DAWへ直接ドラッグ", L"Export MIDI / drag into a DAW") },
             { 3, TR(L"ボタン・カード・音符にカーソル", L"Hover buttons / cards / notes"), TR(L"上段のTipsエリアに操作を表示", L"Shows a hint in the top tips area") },
 
-            { 4, TR(L"キー/スケール/BPM 変更", L"Change Key/Scale/BPM"), TR(L"変更前と同じ値のパートへ一括反映 (リンクON時)", L"Applies to parts sharing the old value (link ON)") },
-            { 4, TR(L"リンクボタン (下段右端)", L"Link button (bottom right)"), TR(L"ON: 同じ値のパートすべて / OFF: 表示中のみ", L"ON: all parts sharing the value / OFF: active only") },
-            { 4, TR(L"[Ctrl] を押しながら変更", L"Hold [Ctrl] while changing"), TR(L"その操作だけ ON/OFF を反転 (ボタン点灯も反転)", L"Inverts link for that change (lamp inverts too)") }
+            { 4, TR(L"キー/スケール/BPM 変更", L"Change Key/Scale/BPM"), TR(L"変更前と同じ値のパートへ反映 (反映オン時)", L"Applies to parts sharing the old value (when On)") },
+            { 4, TR(L"全パートに反映 (タブ下の帯)", L"All parts (below tabs)"), TR(L"オン: 同じ値のパートすべて / オフ(起動時): 表示中のみ", L"On: parts sharing the value / Off (at start): active only") },
+            { 4, TR(L"[Ctrl] を押しながら変更", L"Hold [Ctrl] while changing"), TR(L"その操作だけオン/オフを反転 (ボタン表示も反転)", L"Inverts it for that change (button too)") }
         };
 
         // カテゴリ切替チップ（キーボードタブと同じ座標。クリック判定は OnModalClick と共通）
@@ -976,7 +1003,7 @@ void AppWindow::RenderHelpModal(const D2D1_RECT_F& rc) {
             if (std::wcschr(row.key, L'[') != nullptr) {
                 DrawKeyCombo(row.key, trRc.left + 10.0f, textY + rowH * 0.5f, trRc.left + col1W, true);
             } else {
-                DrawTextInBox(row.key, m_pFontHelp, D2D1::RectF(trRc.left, textY, trRc.left + col1W, textY + rowH), m_pBrushAccent, 10.0f);
+                DrawTextInBox(row.key, m_pFontHelp, D2D1::RectF(trRc.left, textY, trRc.left + col1W, textY + rowH), m_pBrushAccentText, 10.0f);
             }
             DrawTextInBox(row.func, m_pFontHelp, D2D1::RectF(trRc.left + col1W, textY, trRc.right, textY + rowH), m_pBrushText, 8.0f);
             textY += rowH;
@@ -996,7 +1023,7 @@ void AppWindow::RenderTapTempoModal(const D2D1_RECT_F& rc) {
     // 巨大なBPM表示
     D2D1_RECT_F bpmRc = D2D1::RectF(rc.left, rc.top + 10.0f, rc.right, rc.top + 55.0f);
     std::wstring bpmStr = L"BPM: " + std::to_wstring(m_measuredBpm);
-    DrawTextSafe(bpmStr, m_pFontBigNumber, bpmRc, m_pBrushAccent);
+    DrawTextSafe(bpmStr, m_pFontBigNumber, bpmRc, m_pBrushAccentText);
 
     // 説明案内
     D2D1_RECT_F guideRc = D2D1::RectF(rc.left, rc.top + 60.0f, rc.right, rc.top + 80.0f);
@@ -1018,7 +1045,7 @@ void AppWindow::RenderTapTempoModal(const D2D1_RECT_F& rc) {
     m_pRenderTarget->DrawRoundedRectangle(D2D1::RoundedRect(tapRc, 10.0f, 10.0f), m_pBrushAccent, 2.0f);
 
     D2D1_RECT_F tapTextRc = D2D1::RectF(tapX, tapY + 28.0f, tapX + tapBtnW, tapY + 62.0f);
-    DrawTextSafe(m_tapBlinked ? L"♪ TAP! ♪" : TR(L"ここをクリック または [T] キー", L"Click Here or Press [T]"), m_pFontCardTitle, tapTextRc, m_tapBlinked ? m_pBrushBg : m_pBrushText);
+    DrawTextSafe(m_tapBlinked ? L"♪ TAP! ♪" : TR(L"ここをクリック または [T] キー", L"Click Here or Press [T]"), m_pFontCardTitle, tapTextRc, m_tapBlinked ? m_pBrushOnAccent : m_pBrushText);
 
     // 下部アクションボタン (OK / キャンセル)
     D2D1_RECT_F bOk = D2D1::RectF(rc.right - 140.0f, rc.bottom - 36.0f, rc.right - 10.0f, rc.bottom);
@@ -1041,12 +1068,9 @@ void AppWindow::RenderRenamePartModal(const D2D1_RECT_F& rc) {
 
     curY += 34.0f;
 
-    D2D1_RECT_F boxRc = D2D1::RectF(rc.left + 16.0f, curY, rc.right - 16.0f, curY + 44.0f);
-    m_pRenderTarget->FillRoundedRectangle(D2D1::RoundedRect(boxRc, 4.0f, 4.0f), m_pBrushBg);
+    const D2D1_RECT_F boxRc = RenameBoxRect(rc);
+    m_pRenderTarget->FillRoundedRectangle(D2D1::RoundedRect(boxRc, 4.0f, 4.0f), m_pBrushCardBg);
     m_pRenderTarget->DrawRoundedRectangle(D2D1::RoundedRect(boxRc, 4.0f, 4.0f), m_pBrushAccent, 1.5f);
-
-    std::wstring displayText = m_renamePartName + L"|";
-    DrawTextInBox(displayText, m_pFontModalTitle, boxRc, m_pBrushText, 12.0f);
 
     D2D1_RECT_F bConfirm = D2D1::RectF(rc.right - 140.0f, rc.bottom - 36.0f, rc.right - 10.0f, rc.bottom);
     DrawButton(bConfirm, TR(L"変更を確定", L"Confirm"), IconType::None, false, false, true, Theme::AccentAction);
@@ -1115,6 +1139,7 @@ void AppWindow::ShowKeyMenu(float screenX, float screenY) {
         AppendMenuW(hMenu, flags, IDM_KEY_BASE + i, ToWString(keys[i]).c_str());
     }
 
+    PreparePopupMenu(hMenu);
     TrackPopupMenu(hMenu, TPM_LEFTALIGN | TPM_TOPALIGN, static_cast<int>(screenX), static_cast<int>(screenY), 0, m_hwnd, nullptr);
     DestroyMenu(hMenu);
 }
@@ -1141,6 +1166,7 @@ void AppWindow::ShowScaleMenu(float screenX, float screenY) {
         AppendMenuW(hMenu, flags, IDM_SCALE_BASE + i, modeNames[i]);
     }
 
+    PreparePopupMenu(hMenu);
     TrackPopupMenu(hMenu, TPM_LEFTALIGN | TPM_TOPALIGN, static_cast<int>(screenX), static_cast<int>(screenY), 0, m_hwnd, nullptr);
     DestroyMenu(hMenu);
 }
@@ -1156,9 +1182,40 @@ void AppWindow::ShowPresetMenu(float screenX, float screenY) {
     int curP = static_cast<int>(m_synth.GetPreset());
     for (int i = 0; i < 4; ++i) {
         UINT flags = MF_STRING;
-        if (i == curP) flags |= MF_CHECKED;
+        if (i == curP && !m_useVst) flags |= MF_CHECKED;
         AppendMenuW(hMenu, flags, IDM_PRESET_BASE + i, presetNames[i]);
     }
+
+    // VST3 インストゥルメント (Trial / Paid のみ)
+    AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
+    if (!m_license || !m_license->VstAllowed()) {
+        AppendMenuW(hMenu, MF_STRING, IDM_TOOL_LICENSE, TR(L"VST3 音源 (Trial / Paid で利用可)...", L"VST3 instruments (Trial / Paid)..."));
+    } else {
+        AppendMenuW(hMenu, MF_STRING | MF_GRAYED, 0, TR(L"VST3 音源", L"VST3 Instruments"));
+        if (m_vstPlugins.empty()) {
+            AppendMenuW(hMenu, MF_STRING | MF_GRAYED, 0, TR(L"(未検出 - 「スキャン」を実行してください)", L"(None found - run Scan)"));
+        }
+        const size_t shown = std::min<size_t>(m_vstPlugins.size(), IDM_VST_MAX);
+        for (size_t i = 0; i < shown; ++i) {
+            const Vst3PluginInfo& p = m_vstPlugins[i];
+            std::wstring label;
+            for (wchar_t c : p.name) { label.push_back(c); if (c == L'&') label.push_back(L'&'); }   // & をニーモニックにしない
+            if (!p.vendor.empty()) {
+                label += L"  (";
+                for (wchar_t c : p.vendor) { label.push_back(c); if (c == L'&') label.push_back(L'&'); }
+                label += L")";
+            }
+            UINT flags = MF_STRING;
+            if (m_useVst && p.path == m_vstSaved.path && p.classId == m_vstSaved.classId) flags |= MF_CHECKED;
+            AppendMenuW(hMenu, flags, IDM_VST_BASE + static_cast<UINT>(i), label.c_str());
+        }
+        AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(hMenu, MF_STRING, IDM_VST_SCAN, TR(L"VST3 音源をスキャン...", L"Scan for VST3 instruments..."));
+        AppendMenuW(hMenu, MF_STRING, IDM_VST_ADDDIR, TR(L"検索フォルダを追加...", L"Add search folder..."));
+        AppendMenuW(hMenu, (m_useVst && m_vst.HasEditor()) ? MF_STRING : (MF_STRING | MF_GRAYED), IDM_VST_EDITOR,
+                    TR(L"選択中の VST3 の画面を開く", L"Open the VST3 editor window"));
+    }
+    PreparePopupMenu(hMenu);
     TrackPopupMenu(hMenu, TPM_LEFTALIGN | TPM_TOPALIGN, static_cast<int>(screenX), static_cast<int>(screenY), 0, m_hwnd, nullptr);
     DestroyMenu(hMenu);
 }
@@ -1180,6 +1237,7 @@ void AppWindow::ShowVoicingMenu(float screenX, float screenY) {
         AppendMenuW(hMenu, flags, IDM_VOICING_BASE + i, voicingNames[i]);
     }
 
+    PreparePopupMenu(hMenu);
     TrackPopupMenu(hMenu, TPM_LEFTALIGN | TPM_TOPALIGN, static_cast<int>(screenX), static_cast<int>(screenY), 0, m_hwnd, nullptr);
     DestroyMenu(hMenu);
 }
@@ -1199,6 +1257,7 @@ void AppWindow::ShowBassMenu(float screenX, float screenY) {
         AppendMenuW(hMenu, flags, IDM_BASS_BASE + i, bassNames[i]);
     }
 
+    PreparePopupMenu(hMenu);
     TrackPopupMenu(hMenu, TPM_LEFTALIGN | TPM_TOPALIGN, static_cast<int>(screenX), static_cast<int>(screenY), 0, m_hwnd, nullptr);
     DestroyMenu(hMenu);
 }
@@ -1222,6 +1281,7 @@ void AppWindow::ShowGridMenu(float screenX, float screenY) {
         AppendMenuW(hMenu, flags, IDM_GRID_BASE + i, gridNames[i]);
     }
 
+    PreparePopupMenu(hMenu);
     TrackPopupMenu(hMenu, TPM_LEFTALIGN | TPM_TOPALIGN, static_cast<int>(screenX), static_cast<int>(screenY), 0, m_hwnd, nullptr);
     DestroyMenu(hMenu);
 }
@@ -1244,6 +1304,7 @@ void AppWindow::ShowDiatonicVariantMenu(float screenX, float screenY) {
         AppendMenuW(hMenu, flags, IDM_DIA_VARIANT_BASE + i, names[i]);
     }
 
+    PreparePopupMenu(hMenu);
     TrackPopupMenu(hMenu, TPM_LEFTALIGN | TPM_TOPALIGN, static_cast<int>(screenX), static_cast<int>(screenY), 0, m_hwnd, nullptr);
     DestroyMenu(hMenu);
 }
@@ -1267,6 +1328,7 @@ void AppWindow::ShowInputGridMenu(float screenX, float screenY) {
         AppendMenuW(hMenu, flags, IDM_INPUT_GRID_BASE + i, gridNames[i]);
     }
 
+    PreparePopupMenu(hMenu);
     TrackPopupMenu(hMenu, TPM_LEFTALIGN | TPM_TOPALIGN, static_cast<int>(screenX), static_cast<int>(screenY), 0, m_hwnd, nullptr);
     DestroyMenu(hMenu);
 }
@@ -1277,15 +1339,11 @@ void AppWindow::ShowInputGridMenu(float screenX, float screenY) {
 bool AppWindow::OnModalClick(float x, float y) {
     if (m_activeModal == ModalType::None) return false;
 
-    float cardW = (m_activeModal == ModalType::TapTempo || m_activeModal == ModalType::RenamePart) ? 480.0f
-                : ((m_activeModal == ModalType::About || m_activeModal == ModalType::Dashboard) ? std::min(560.0f, m_width - 40.0f) : std::min(740.0f, m_width - 40.0f));
-    float cardH = (m_activeModal == ModalType::RenamePart) ? 240.0f
-                : ((m_activeModal == ModalType::TapTempo) ? 320.0f
-                : ((m_activeModal == ModalType::Dashboard) ? std::min(480.0f, m_height - 40.0f)
-                : ((m_activeModal == ModalType::About) ? std::min(360.0f, m_height - 40.0f)
-                : ((m_activeModal == ModalType::Help) ? std::min(600.0f, m_height - 40.0f) : std::min(520.0f, m_height - 40.0f)))));
-    float cardX = (m_width - cardW) * 0.5f;
-    float cardY = (m_height - cardH) * 0.5f;
+    const D2D1_RECT_F cardRc = GetModalCardRc(m_width, m_height);
+    const float cardX = cardRc.left;
+    const float cardY = cardRc.top;
+    const float cardW = cardRc.right - cardRc.left;
+    const float cardH = cardRc.bottom - cardRc.top;
 
     D2D1_RECT_F closeRc = D2D1::RectF(cardX + cardW - 36.0f, cardY + 8.0f, cardX + cardW - 8.0f, cardY + 36.0f);
     if (PtInRectF(closeRc, x, y)) {
@@ -1331,10 +1389,10 @@ bool AppWindow::OnModalClick(float x, float y) {
 
             // 1. 新規プロジェクト (名前入力 / 保存先参照 / 作成)
             if (PtInRectF(L.nameBox, x, y)) {
-                m_dashNameFocused = true;
-                InvalidateRect(m_hwnd, nullptr, FALSE);
+                FocusField(FieldDashName); // 欄の外周（枠の内側）をクリックした場合
                 return true;
             }
+            SetFocus(m_hwnd); // 欄の外をクリックしたら、矢印と Enter を一覧へ戻す
             if (PtInRectF(L.createBtn, x, y)) {
                 if (CreateProjectFromDashboard()) {
                     CloseModal();
@@ -1360,7 +1418,6 @@ bool AppWindow::OnModalClick(float x, float y) {
             }
 
             // 3. 最近開いたファイル一覧 (単クリックは選択のみ。ダブルクリックで開く)
-            m_dashNameFocused = false;
             int hit = HitTestDashboardRecent(x, y);
             if (hit >= 0) {
                 m_dashboardSelectedRecentIndex = hit;
@@ -1372,6 +1429,12 @@ bool AppWindow::OnModalClick(float x, float y) {
             if (PtInRectF(L.checkbox, x, y)) {
                 m_showDashboardOnStartup = !m_showDashboardOnStartup;
                 SaveAppSettings();
+                InvalidateRect(m_hwnd, nullptr, FALSE);
+                return true;
+            }
+
+            if (PtInRectF(L.licenseBtn, x, y)) {
+                OpenLicenseDialog();
                 InvalidateRect(m_hwnd, nullptr, FALSE);
                 return true;
             }
@@ -1395,16 +1458,23 @@ bool AppWindow::OnModalClick(float x, float y) {
             float curY = bodyRc.top;
 
             // 1. 言語
-            D2D1_RECT_F bJa = D2D1::RectF(bodyRc.right - 230.0f, curY + 12.0f, bodyRc.right - 120.0f, curY + 42.0f);
-            if (PtInRectF(bJa, x, y)) {
+            const SettingsTopRects top = ComputeSettingsTopRects(bodyRc);
+            const D2D1_RECT_F themeButtons[] = { top.themeSystem, top.themeLight, top.themeDark };
+            for (int mode = 0; mode < 3; ++mode) {
+                if (PtInRectF(themeButtons[mode], x, y)) {
+                    m_themeMode = mode;
+                    ApplyTheme();
+                    return true;
+                }
+            }
+            if (PtInRectF(top.ja, x, y)) {
                 m_settingLanguage = 0;
                 I18n::SetLanguage(Language::Japanese);
                 RebuildMainMenu();
                 InvalidateRect(m_hwnd, nullptr, FALSE);
                 return true;
             }
-            D2D1_RECT_F bEn = D2D1::RectF(bodyRc.right - 114.0f, curY + 12.0f, bodyRc.right - 16.0f, curY + 42.0f);
-            if (PtInRectF(bEn, x, y)) {
+            if (PtInRectF(top.en, x, y)) {
                 m_settingLanguage = 1;
                 I18n::SetLanguage(Language::English);
                 RebuildMainMenu();
@@ -1477,6 +1547,8 @@ bool AppWindow::OnModalClick(float x, float y) {
             D2D1_RECT_F bCancel = D2D1::RectF(bodyRc.right - 230.0f, bodyRc.bottom - 36.0f, bodyRc.right - 140.0f, bodyRc.bottom);
             if (PtInRectF(bCancel, x, y)) {
                 LoadAppSettings();
+                m_themeMode = m_savedThemeMode; // 設定ファイルが無い場合も開く前の配色へ戻す
+                ApplyTheme();
                 CloseModal();
                 return true;
             }
@@ -1485,29 +1557,17 @@ bool AppWindow::OnModalClick(float x, float y) {
         case ModalType::Templates: {
             // サブフォーム (テンプレート追加・編集パネル) が開いている場合
             if (m_tmplEditorOpen) {
-                float formW = 520.0f;
-                float formH = 340.0f;
+                float formW = kTmplFormWidth;
+                float formH = kTmplFormHeight;
                 float fx = (bodyRc.left + bodyRc.right - formW) * 0.5f;
                 float fy = (bodyRc.top + bodyRc.bottom - formH) * 0.5f;
 
-                // フォーカス切り替え
-                D2D1_RECT_F boxName = D2D1::RectF(fx + 20.0f, fy + 70.0f, fx + formW - 20.0f, fy + 102.0f);
-                if (PtInRectF(boxName, x, y)) {
-                    m_tmplEditFocusField = 0;
-                    InvalidateRect(m_hwnd, nullptr, FALSE);
-                    return true;
-                }
-                D2D1_RECT_F boxProg = D2D1::RectF(fx + 20.0f, fy + 132.0f, fx + formW - 20.0f, fy + 164.0f);
-                if (PtInRectF(boxProg, x, y)) {
-                    m_tmplEditFocusField = 1;
-                    InvalidateRect(m_hwnd, nullptr, FALSE);
-                    return true;
-                }
-                D2D1_RECT_F boxDesc = D2D1::RectF(fx + 20.0f, fy + 194.0f, fx + formW - 20.0f, fy + 226.0f);
-                if (PtInRectF(boxDesc, x, y)) {
-                    m_tmplEditFocusField = 2;
-                    InvalidateRect(m_hwnd, nullptr, FALSE);
-                    return true;
+                // 欄の外周（枠の内側）をクリックした場合のフォーカス切り替え
+                for (int i = 0; i < 3; ++i) {
+                    if (PtInRectF(TemplateFieldRect(bodyRc, i), x, y)) {
+                        FocusField(FieldTmplName + i);
+                        return true;
+                    }
                 }
 
                 // 保存
@@ -1558,6 +1618,7 @@ bool AppWindow::OnModalClick(float x, float y) {
                     m_tmplEditProg = ToWString(pActive->rawProgressionText);
                 }
                 m_tmplEditName = TR(L"マイコード進行", L"My Progression");
+                SyncModalFields();
                 InvalidateRect(m_hwnd, nullptr, FALSE);
                 return true;
             }

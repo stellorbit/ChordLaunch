@@ -1,10 +1,30 @@
 #include "app_window_internal.hpp"
+#include "message_dialog.hpp"
 #include "../resource.h"
+#include <dwmapi.h>
 #pragma comment(lib, "d2d1.lib")
 #pragma comment(lib, "dwrite.lib")
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "shell32.lib")
 namespace clp {
+namespace {
+
+// Windows の「アプリのモード」が暗いか
+bool SystemUsesDarkMode() {
+    DWORD light = 1;
+    DWORD size = sizeof(light);
+    const LSTATUS status = RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                                        L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size);
+    return status == ERROR_SUCCESS && light == 0;
+}
+
+COLORREF ToColorRef(const D2D1_COLOR_F& color) {
+    auto channel = [](float v) { return static_cast<BYTE>(v * 255.0f + 0.5f); };
+    return RGB(channel(color.r), channel(color.g), channel(color.b));
+}
+
+} // namespace
+
 // ---------------------------------------------------------------------------
 // AppWindow ライフサイクル
 // ---------------------------------------------------------------------------
@@ -15,7 +35,9 @@ AppWindow::AppWindow() {
 }
 
 AppWindow::~AppWindow() {
+    ShutdownVst();
     DiscardDeviceResources();
+    if (m_hEditBrush) { DeleteObject(m_hEditBrush); m_hEditBrush = nullptr; }
 
     if (m_pFontMain) { m_pFontMain->Release(); m_pFontMain = nullptr; }
     if (m_pFontButton) { m_pFontButton->Release(); m_pFontButton = nullptr; }
@@ -31,6 +53,7 @@ AppWindow::~AppWindow() {
     if (m_pFontBigNumber) { m_pFontBigNumber->Release(); m_pFontBigNumber = nullptr; }
 
     if (m_hFontEdit) { DeleteObject(m_hFontEdit); m_hFontEdit = nullptr; }
+    if (m_hFontFieldLarge) { DeleteObject(m_hFontFieldLarge); m_hFontFieldLarge = nullptr; }
     if (m_pDWriteFactory) { m_pDWriteFactory->Release(); m_pDWriteFactory = nullptr; }
     if (m_pD2DFactory) { m_pD2DFactory->Release(); m_pD2DFactory = nullptr; }
 }
@@ -165,6 +188,8 @@ HRESULT AppWindow::CreateDeviceResources() {
         &m_pRenderTarget
     );
     if (FAILED(hr)) return hr;
+    // 既定の DPI はシステム DPI のため、ウィンドウの DPI に合わせる
+    m_pRenderTarget->SetDpi(static_cast<float>(m_dpi), static_cast<float>(m_dpi));
 
     m_pRenderTarget->CreateSolidColorBrush(Theme::WindowBackground, &m_pBrushBg);
     m_pRenderTarget->CreateSolidColorBrush(Theme::TextPrimary, &m_pBrushText);
@@ -172,6 +197,11 @@ HRESULT AppWindow::CreateDeviceResources() {
     m_pRenderTarget->CreateSolidColorBrush(Theme::CardBorder, &m_pBrushBorder);
     m_pRenderTarget->CreateSolidColorBrush(Theme::PillBorder, &m_pBrushBorderLight);
     m_pRenderTarget->CreateSolidColorBrush(Theme::CardBackground, &m_pBrushCardBg);
+    m_pRenderTarget->CreateSolidColorBrush(Theme::IconFile, &m_pBrushIconFile);
+    m_pRenderTarget->CreateSolidColorBrush(Theme::IconPlayGroup, &m_pBrushIconPlay);
+    m_pRenderTarget->CreateSolidColorBrush(Theme::IconExport, &m_pBrushIconExport);
+    m_pRenderTarget->CreateSolidColorBrush(Theme::IconMaterial, &m_pBrushIconMaterial);
+    m_pRenderTarget->CreateSolidColorBrush(Theme::IconAssist, &m_pBrushIconAssist);
     m_pRenderTarget->CreateSolidColorBrush(Theme::CardActive, &m_pBrushCardActive);
     m_pRenderTarget->CreateSolidColorBrush(Theme::CardSelected, &m_pBrushCardSelected);
     m_pRenderTarget->CreateSolidColorBrush(Theme::AccentAction, &m_pBrushAccent);
@@ -181,6 +211,12 @@ HRESULT AppWindow::CreateDeviceResources() {
     m_pRenderTarget->CreateSolidColorBrush(Theme::AccentAction, &m_pBrushPianoRollNote);
     m_pRenderTarget->CreateSolidColorBrush(Theme::RestBlockFill, &m_pBrushPianoRollRest);
     m_pRenderTarget->CreateSolidColorBrush(Theme::ModalBackdrop, &m_pBrushModalBackdrop);
+    m_pRenderTarget->CreateSolidColorBrush(Theme::OnAccent, &m_pBrushOnAccent);
+    m_pRenderTarget->CreateSolidColorBrush(Theme::AccentText, &m_pBrushAccentText);
+    m_pRenderTarget->CreateSolidColorBrush(Theme::AccentTextSelected, &m_pBrushAccentTextSelected);
+    m_pRenderTarget->CreateSolidColorBrush(Theme::StopText, &m_pBrushStopText);
+    m_pRenderTarget->CreateSolidColorBrush(Theme::WhiteKey, &m_pBrushWhiteKey);
+    m_pRenderTarget->CreateSolidColorBrush(Theme::BlackKey, &m_pBrushBlackKey);
 
     // UIアイコン（失敗時は従来のベクター描画へフォールバック）
     m_iconSheet.Create(m_pRenderTarget, GetModuleHandleW(nullptr));
@@ -190,6 +226,9 @@ HRESULT AppWindow::CreateDeviceResources() {
 
 void AppWindow::DiscardDeviceResources() {
     m_iconSheet.Release();
+    for (ID2D1SolidColorBrush** brush : { &m_pBrushOnAccent, &m_pBrushAccentText, &m_pBrushAccentTextSelected, &m_pBrushStopText, &m_pBrushWhiteKey, &m_pBrushBlackKey }) {
+        if (*brush) { (*brush)->Release(); *brush = nullptr; }
+    }
     if (m_pBrushModalBackdrop) { m_pBrushModalBackdrop->Release(); m_pBrushModalBackdrop = nullptr; }
     if (m_pBrushPianoRollRest) { m_pBrushPianoRollRest->Release(); m_pBrushPianoRollRest = nullptr; }
     if (m_pBrushPianoRollNote) { m_pBrushPianoRollNote->Release(); m_pBrushPianoRollNote = nullptr; }
@@ -200,6 +239,9 @@ void AppWindow::DiscardDeviceResources() {
     if (m_pBrushCardSelected) { m_pBrushCardSelected->Release(); m_pBrushCardSelected = nullptr; }
     if (m_pBrushCardActive) { m_pBrushCardActive->Release(); m_pBrushCardActive = nullptr; }
     if (m_pBrushCardBg) { m_pBrushCardBg->Release(); m_pBrushCardBg = nullptr; }
+    for (ID2D1SolidColorBrush** brush : { &m_pBrushIconFile, &m_pBrushIconPlay, &m_pBrushIconExport, &m_pBrushIconMaterial, &m_pBrushIconAssist }) {
+        if (*brush) { (*brush)->Release(); *brush = nullptr; }
+    }
     if (m_pBrushBorderLight) { m_pBrushBorderLight->Release(); m_pBrushBorderLight = nullptr; }
     if (m_pBrushBorder) { m_pBrushBorder->Release(); m_pBrushBorder = nullptr; }
     if (m_pBrushTextMuted) { m_pBrushTextMuted->Release(); m_pBrushTextMuted = nullptr; }
@@ -269,6 +311,7 @@ void AppWindow::RebuildMainMenu() {
     AppendMenuW(hEditMenu, MF_STRING, IDM_EDIT_OCTAVE_UP, TR(L"選択コードをオクターブ上へ(&U)\tCtrl+↑", L"Octave Up(&U)\tCtrl+Up"));
     AppendMenuW(hEditMenu, MF_STRING, IDM_EDIT_OCTAVE_DOWN, TR(L"選択コードをオクターブ下へ(&L)\tCtrl+↓", L"Octave Down(&L)\tCtrl+Down"));
     AppendMenuW(hEditMenu, MF_STRING, IDM_EDIT_OCTAVE_RESET, TR(L"選択コードのオクターブをリセット", L"Reset Chord Octave"));
+    AppendMenuW(hEditMenu, MF_STRING, IDM_EDIT_AUTO_INVERT, TR(L"選択コードを自動転回(&I)", L"Auto &Inversion"));
     AppendMenuW(hEditMenu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(hEditMenu, MF_STRING, IDM_EDIT_ADD_MARKER, TR(L"再生ヘッド位置にマーカーを追加\tM", L"Add Marker at Playhead\tM"));
     AppendMenuW(hEditMenu, MF_SEPARATOR, 0, nullptr);
@@ -289,11 +332,13 @@ void AppWindow::RebuildMainMenu() {
     AppendMenuW(hPlayMenu, MF_STRING, IDM_PLAY_PLAYPAUSE, TR(L"再生/一時停止(&P)\tSpace", L"Play/Pause(&P)\tSpace"));
     AppendMenuW(hPlayMenu, MF_STRING, IDM_PLAY_STOP, TR(L"停止(&S)\tEsc", L"Stop(&S)\tEsc"));
     AppendMenuW(hPlayMenu, MF_STRING, IDM_PLAY_LOOP, TR(L"ループ切替(&L)\tL", L"Toggle Loop(&L)\tL"));
+    AppendMenuW(hPlayMenu, MF_STRING, IDM_PLAY_ALL, TR(L"通し再生(&A)", L"Play &All Parts"));
     AppendMenuW(hNewMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hPlayMenu), TR(L"再生(&P)", L"Playback(&P)"));
 
     HMENU hToolMenu = CreatePopupMenu();
     AppendMenuW(hToolMenu, MF_STRING, IDM_TOOL_TEMPLATES, TR(L"定番テンプレート集(&T)...", L"Progression Templates(&T)..."));
     AppendMenuW(hToolMenu, MF_STRING, IDM_TOOL_SETTINGS, TR(L"環境設定(&S)...", L"Settings(&S)..."));
+    AppendMenuW(hToolMenu, MF_STRING, IDM_TOOL_LICENSE, TR(L"ライセンス(&L)...", L"License(&L)..."));
     AppendMenuW(hToolMenu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(hToolMenu, MF_STRING, IDM_TOOL_HELP, TR(L"記法ヘルプ・リファレンス(&H)...", L"Notation Help & Reference(&H)..."));
     AppendMenuW(hToolMenu, MF_STRING, IDM_TOOL_ABOUT, TR(L"バージョン情報(&A)...", L"About ChordLaunch(&A)..."));
@@ -301,6 +346,9 @@ void AppWindow::RebuildMainMenu() {
 
     HMENU hOldMenu = m_hMainMenu;
     m_hMainMenu = hNewMenu;
+    m_barMenu.Reset();
+    m_menuIsDark = m_darkTheme;
+    if (m_menuIsDark) m_barMenu.Apply(hNewMenu, true);
     if (m_hwnd) {
         SetMenu(m_hwnd, m_hMainMenu);
         DrawMenuBar(m_hwnd);
@@ -339,31 +387,30 @@ bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow) {
 
     if (!m_hwnd) return false;
 
+    // 外形 1280x670 は 96 DPI 基準の値。倍率に合わせて拡大し、作業領域からはみ出さないようにする
+    if (m_dpi != kBaseDpi) {
+        RECT window{};
+        MONITORINFO monitor{ sizeof(monitor) };
+        if (GetWindowRect(m_hwnd, &window) &&
+            GetMonitorInfoW(MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST), &monitor)) {
+            window.right = window.left + DipToPx(1280.0f, m_dpi);
+            window.bottom = window.top + DipToPx(670.0f, m_dpi);
+            const RECT fitted = ClampToWorkArea(window, monitor.rcWork);
+            SetWindowPos(m_hwnd, nullptr, fitted.left, fitted.top, fitted.right - fitted.left, fitted.bottom - fitted.top,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
+
     // 左ペインのコードテキスト入力欄（入力専用。位置は共通レイアウト ComputeLeftPaneLayout に従う）
-    const LeftPaneLayout editLayout = ComputeLeftPaneLayout(m_toolbarHeight, m_leftPaneWidth);
-    m_hwndEdit = CreateWindowExW(
-        WS_EX_CLIENTEDGE, L"EDIT", L"",
-        WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL,
-        static_cast<int>(editLayout.pad), static_cast<int>(editLayout.editY), static_cast<int>(editLayout.innerW), static_cast<int>(editLayout.editH),
-        m_hwnd, reinterpret_cast<HMENU>(IDC_TEXT_EDIT), hInstance, nullptr
-    );
+    CreateTextEdit();
 
-    SetWindowLongPtrW(m_hwndEdit, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
-    m_origEditWndProc = reinterpret_cast<WNDPROC>(
-        SetWindowLongPtrW(m_hwndEdit, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(EditSubclassProc))
-    );
-
-    m_hFontEdit = CreateFontW(
-        15, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, Theme::FontName
-    );
-    SendMessageW(m_hwndEdit, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFontEdit), TRUE);
-    // 入力欄の左右に余白を付け、枠線に文字が貼り付かないようにする
-    SendMessageW(m_hwndEdit, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(6, 6));
+    RebuildEditFonts();
+    LayoutTextEdit();
 
     m_synth.Initialize();
     LoadAppSettings();
+    ApplyTheme(); // 表示前に配色を決める
+    InitLicenseAndVst();
 
     // 起動時は Empty でスタート
     m_partManager.GetParts().clear();
@@ -375,6 +422,10 @@ bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow) {
     emptyPart.bpm = 120;
     emptyPart.timeNumerator = 4;
     emptyPart.timeDenominator = 4;
+    // 小節が無いパートは読込時に既定進行が補われるため、休符を1小節持たせる
+    emptyPart.rawProgressionText = "| R - - - |";
+    emptyPart.bars = ProgressionParser::Parse(emptyPart.rawProgressionText, emptyPart.keyRoot, emptyPart.mode,
+                                              emptyPart.timeNumerator, emptyPart.timeDenominator);
     m_partManager.GetParts().push_back(emptyPart);
     m_partManager.SetActiveIndex(0);
     m_projectTitle = "MyProgression";
@@ -385,11 +436,13 @@ bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow) {
     UpdateWindowTitle();
 
     if (m_showDashboardOnStartup) {
-        m_activeModal = ModalType::Dashboard;
+        OpenModal(ModalType::Dashboard); // 名前欄の作成と左の入力欄の非表示を含む
     }
 
     SetTimer(m_hwnd, 1, 16, nullptr); // 60FPS
     SetTimer(m_hwnd, TIMER_ID_AUTOBACKUP, 60000, nullptr); // 1分間隔自動バックアップ
+
+    CreateButtonTooltip();
 
     ShowWindow(m_hwnd, nCmdShow);
     UpdateWindow(m_hwnd);
@@ -404,6 +457,16 @@ int AppWindow::Run() {
             bool isCtrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
             bool isShift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
 
+            const int field = FieldIndexOf(msg.hwnd);
+            if (field >= 0) {
+                // 欄の中では全体のショートカットを効かせない（日本語変換中のキーは VK_PROCESSKEY で届き素通りする）
+                if (!HandleFieldKey(field, msg.wParam)) {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+                continue;
+            }
+
             if (m_activeModal == ModalType::Templates && m_tmplEditorOpen) {
                 if (msg.wParam == VK_ESCAPE) {
                     CloseTemplateEditor();
@@ -414,30 +477,7 @@ int AppWindow::Run() {
                     continue;
                 }
                 if (msg.wParam == VK_TAB) {
-                    m_tmplEditFocusField = isShift ? ((m_tmplEditFocusField + 2) % 3) : ((m_tmplEditFocusField + 1) % 3);
-                    InvalidateRect(m_hwnd, nullptr, FALSE);
-                    continue;
-                }
-                if (msg.wParam == VK_BACK) {
-                    std::wstring* pField = (m_tmplEditFocusField == 0) ? &m_tmplEditName : ((m_tmplEditFocusField == 1) ? &m_tmplEditProg : &m_tmplEditDesc);
-                    if (!pField->empty()) {
-                        pField->pop_back();
-                        InvalidateRect(m_hwnd, nullptr, FALSE);
-                    }
-                    continue;
-                }
-                if (isCtrl && msg.wParam == 'V') {
-                    if (OpenClipboard(m_hwnd)) {
-                        const std::wstring clipText = ReadGlobalWideText(GetClipboardData(CF_UNICODETEXT));
-                        CloseClipboard();
-                        if (!clipText.empty()) {
-                            std::wstring* pField = (m_tmplEditFocusField == 0) ? &m_tmplEditName : ((m_tmplEditFocusField == 1) ? &m_tmplEditProg : &m_tmplEditDesc);
-                            for (const wchar_t ch : clipText) {
-                                if (ch != L'\r' && ch != L'\n' && ch != L'\t') *pField += ch;
-                            }
-                            InvalidateRect(m_hwnd, nullptr, FALSE);
-                        }
-                    }
+                    FocusField(FieldTmplName);
                     continue;
                 }
             } else if (m_activeModal == ModalType::TapTempo) {
@@ -454,6 +494,10 @@ int AppWindow::Run() {
                     continue;
                 }
             } else if (m_activeModal != ModalType::None) {
+                if (m_activeModal == ModalType::Dashboard && msg.wParam == VK_TAB) {
+                    FocusField(FieldDashName);
+                    continue;
+                }
                 if (msg.wParam == VK_ESCAPE) {
                     CloseModal();
                     continue;
@@ -540,12 +584,12 @@ int AppWindow::Run() {
                     continue;
                 }
                 if (isCtrl && (msg.wParam == VK_OEM_PLUS || msg.wParam == VK_ADD)) {
-                    m_pixelsPerBeat = std::min(140.0f, m_pixelsPerBeat + 8.0f);
+                    m_pixelsPerBeat = std::min(kMaxPixelsPerBeat, m_pixelsPerBeat + 8.0f);
                     InvalidateRect(m_hwnd, nullptr, FALSE);
                     continue;
                 }
                 if (isCtrl && (msg.wParam == VK_OEM_MINUS || msg.wParam == VK_SUBTRACT)) {
-                    m_pixelsPerBeat = std::max(24.0f, m_pixelsPerBeat - 8.0f);
+                    m_pixelsPerBeat = std::max(kMinPixelsPerBeat, m_pixelsPerBeat - 8.0f);
                     InvalidateRect(m_hwnd, nullptr, FALSE);
                     continue;
                 }
@@ -570,14 +614,14 @@ int AppWindow::Run() {
                     if ((m_settingZoomStyle == 0 && msg.wParam == 'R') ||
                         (m_settingZoomStyle == 1 && msg.wParam == 'G') ||
                         (m_settingZoomStyle == 2 && msg.wParam == 'W')) {
-                        m_pixelsPerBeat = std::max(24.0f, m_pixelsPerBeat - 8.0f);
+                        m_pixelsPerBeat = std::max(kMinPixelsPerBeat, m_pixelsPerBeat - 8.0f);
                         InvalidateRect(m_hwnd, nullptr, FALSE);
                         continue;
                     }
                     if ((m_settingZoomStyle == 0 && msg.wParam == 'T') ||
                         (m_settingZoomStyle == 1 && msg.wParam == 'H') ||
                         (m_settingZoomStyle == 2 && msg.wParam == 'E')) {
-                        m_pixelsPerBeat = std::min(140.0f, m_pixelsPerBeat + 8.0f);
+                        m_pixelsPerBeat = std::min(kMaxPixelsPerBeat, m_pixelsPerBeat + 8.0f);
                         InvalidateRect(m_hwnd, nullptr, FALSE);
                         continue;
                     }
@@ -619,6 +663,8 @@ LRESULT CALLBACK AppWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
         CREATESTRUCTW* pCreate = reinterpret_cast<CREATESTRUCTW*>(lParam);
         pThis = reinterpret_cast<AppWindow*>(pCreate->lpCreateParams);
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(pThis));
+        // 生成中に届く WM_SIZE より前に倍率を確定する
+        if (const UINT dpi = GetDpiForWindow(hwnd); pThis && dpi != 0) pThis->m_dpi = dpi;
     } else {
         pThis = reinterpret_cast<AppWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     }
@@ -631,6 +677,20 @@ LRESULT CALLBACK AppWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
 
 LRESULT CALLBACK AppWindow::EditSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     AppWindow* pThis = reinterpret_cast<AppWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (pThis && msg == WM_MOUSEWHEEL && pThis->m_editIsDark) {
+        const int delta = GET_WHEEL_DELTA_WPARAM(wParam);
+        UINT perNotch = 3; // 取得に失敗した場合の Windows 既定値
+        SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &perNotch, 0);
+        if (perNotch == WHEEL_PAGESCROLL) {
+            SendMessageW(hwnd, EM_SCROLL, delta > 0 ? SB_PAGEUP : SB_PAGEDOWN, 0);
+            return 0;
+        }
+        pThis->m_editWheelRemainder += delta * static_cast<int>(perNotch);
+        const int lines = pThis->m_editWheelRemainder / WHEEL_DELTA;
+        pThis->m_editWheelRemainder -= lines * WHEEL_DELTA;
+        if (lines != 0) SendMessageW(hwnd, EM_LINESCROLL, 0, -lines);
+        return 0;
+    }
     if (pThis && msg == WM_KEYDOWN) {
         bool isCtrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
         if (isCtrl && wParam == VK_RETURN) {
@@ -650,7 +710,11 @@ LRESULT CALLBACK AppWindow::EditSubclassProc(HWND hwnd, UINT msg, WPARAM wParam,
 }
 
 LRESULT AppWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    if (VstScanning() && HandleVstScanInput(msg, lParam)) return 0;   // VST3 スキャン中は入力を受け付けない
     switch (msg) {
+        case WM_APP_VST_SCAN_DONE:
+            FinishVstScan();
+            return 0;
         case WM_SIZE: {
             UINT w = LOWORD(lParam);
             UINT h = HIWORD(lParam);
@@ -659,10 +723,63 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
         }
         case WM_GETMINMAXINFO: {
             MINMAXINFO* mmi = reinterpret_cast<MINMAXINFO*>(lParam);
-            mmi->ptMinTrackSize.x = 1160;  // 下段（キー〜グリッド）とリンクボタンが重ならない最小幅
-            mmi->ptMinTrackSize.y = 580;
+            LONG minWidth = DipToPx(1160.0f, m_dpi);  // 上段・帯・左右のペインが重ならない最小幅
+            LONG minHeight = DipToPx(580.0f, m_dpi);
+            // 高倍率で画面に収まらない場合は作業領域の大きさを下限にする
+            MONITORINFO monitor{ sizeof(monitor) };
+            if (GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor)) {
+                minWidth = std::min(minWidth, monitor.rcWork.right - monitor.rcWork.left);
+                minHeight = std::min(minHeight, monitor.rcWork.bottom - monitor.rcWork.top);
+            }
+            mmi->ptMinTrackSize.x = minWidth;
+            mmi->ptMinTrackSize.y = minHeight;
             return 0;
         }
+        case WM_SETTINGCHANGE:
+            // Windows の「アプリのモード」が変わった
+            if (m_themeMode == 0 && lParam && wcscmp(reinterpret_cast<const wchar_t*>(lParam), L"ImmersiveColorSet") == 0 &&
+                SystemUsesDarkMode() != m_darkTheme) {
+                ApplyTheme();
+            }
+            break;
+        case WM_MEASUREITEM: {
+            auto* info = reinterpret_cast<MEASUREITEMSTRUCT*>(lParam);
+            if (info && info->CtlType == ODT_MENU &&
+                (m_barMenu.OnMeasure(*info, hwnd) || m_popupMenu.OnMeasure(*info, hwnd))) return TRUE;
+            break;
+        }
+        case WM_DRAWITEM: {
+            const auto* info = reinterpret_cast<const DRAWITEMSTRUCT*>(lParam);
+            if (info && info->CtlType == ODT_MENU &&
+                (m_barMenu.OnDraw(*info, hwnd) || m_popupMenu.OnDraw(*info, hwnd))) return TRUE;
+            break;
+        }
+        case WM_MENUCHAR: {
+            // 独自描画の項目は Windows がキー操作を解決しないため、ここで対応する
+            const HMENU menu = reinterpret_cast<HMENU>(lParam);
+            LRESULT result = m_barMenu.OnMenuChar(static_cast<wchar_t>(LOWORD(wParam)), menu);
+            if (!result) result = m_popupMenu.OnMenuChar(static_cast<wchar_t>(LOWORD(wParam)), menu);
+            if (result) return result;
+            break;
+        }
+        case WM_NCPAINT:
+        case WM_NCACTIVATE: {
+            const LRESULT result = DefWindowProcW(hwnd, msg, wParam, lParam);
+            if (m_darkTheme) PaintDarkMenuBarLine(hwnd);
+            return result;
+        }
+        case WM_CTLCOLOREDIT:
+            // 暗色時だけ入力欄の色を合わせる（明色は Windows 標準のまま）
+            if (m_darkTheme && m_hEditBrush) {
+                const HDC dc = reinterpret_cast<HDC>(wParam);
+                SetTextColor(dc, ToColorRef(Theme::TextPrimary));
+                SetBkColor(dc, ToColorRef(Theme::CardBackground));
+                return reinterpret_cast<LRESULT>(m_hEditBrush);
+            }
+            break;
+        case WM_DPICHANGED:
+            OnDpiChanged(HIWORD(wParam), *reinterpret_cast<const RECT*>(lParam));
+            return 0;
         case WM_PAINT: {
             // 再生中は描画のたびに再生位置を進め、EndDraw の垂直同期に合わせて次フレームを連鎖させる
             // （16ms タイマーは約31ms 周期になり得るため、再生ヘッドの動きがコマ落ちする）
@@ -677,8 +794,12 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                 TriggerAutoBackup();
                 return 0;
             }
-            if (m_isPlaying) {
-                // 描画連鎖が途切れた場合の保険（通常の再生進行は WM_PAINT 側）
+            if (m_isPlaying || VstScanning()) {
+                // 描画連鎖が途切れた場合の保険（通常の再生進行は WM_PAINT 側）。スキャン中は進捗表示の更新にも使う
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            if (!m_saveNotice.empty() && std::chrono::steady_clock::now() - m_saveNoticeTime > std::chrono::seconds(4)) {
+                m_saveNotice.clear();
                 InvalidateRect(hwnd, nullptr, FALSE);
             }
             if (m_tapBlinked) {
@@ -690,7 +811,27 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             }
             return 0;
         }
+        case WM_SETFOCUS:
+            // 別のウィンドウから戻ったときは、入力中だった欄へフォーカスを戻す
+            if (m_lastFocusedField && (m_activeModal == ModalType::RenamePart ||
+                                       (m_activeModal == ModalType::Templates && m_tmplEditorOpen))) {
+                SetFocus(m_lastFocusedField);
+            }
+            break;
         case WM_COMMAND: {
+            // 欄の内容は変更のたびに対応する文字列へ写す（確定処理はその文字列を読む）
+            if (lParam && HIWORD(wParam) == EN_CHANGE) {
+                const HWND control = reinterpret_cast<HWND>(lParam);
+                const int field = FieldIndexOf(control);
+                if (field >= 0) {
+                    const int length = GetWindowTextLengthW(control);
+                    std::wstring text(static_cast<size_t>(length) + 1, L'\0');
+                    const int copied = GetWindowTextW(control, text.data(), length + 1);
+                    text.resize(static_cast<size_t>(copied));
+                    *FieldModel(field) = std::move(text);
+                    return 0;
+                }
+            }
             int wmId = LOWORD(wParam);
 
             // プルダウンメニュー選択の処理
@@ -749,7 +890,16 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                 InvalidateRect(m_hwnd, nullptr, FALSE);
                 return 0;
             }
+            if (wmId >= IDM_VST_BASE && wmId < IDM_VST_BASE + IDM_VST_MAX) {
+                ActivateVstIndex(wmId - IDM_VST_BASE);
+                return 0;
+            }
             if (wmId >= IDM_PRESET_BASE && wmId < IDM_PRESET_BASE + 4) {
+                if (m_useVst) {   // 内蔵音色を選んだら VST3 から切り替える (次回起動でも自動読込しない)
+                    DeactivateVst();
+                    m_vstResumeOnStart = false;
+                    SaveVstSettings();
+                }
                 m_synth.SetPreset(static_cast<WasapiSynth::Preset>(wmId - IDM_PRESET_BASE));
                 InvalidateRect(m_hwnd, nullptr, FALSE);
                 return 0;
@@ -890,6 +1040,7 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                 case IDM_EDIT_OCTAVE_UP: ShiftSelectedChordOctave(1); break;
                 case IDM_EDIT_OCTAVE_DOWN: ShiftSelectedChordOctave(-1); break;
                 case IDM_EDIT_OCTAVE_RESET: ResetSelectedChordOctave(); break;
+                case IDM_EDIT_AUTO_INVERT: AutoInvertSelection(); break;
                 case IDM_EDIT_DUPLICATE: DuplicateSelection(); break;
                 case IDM_EDIT_DELETE: DeleteSelection(); break;
                 case IDM_EDIT_SELECTALL: SelectAll(); break;
@@ -911,11 +1062,11 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                     InvalidateRect(m_hwnd, nullptr, FALSE);
                     break;
                 case IDM_VIEW_ZOOMIN:
-                    m_pixelsPerBeat = std::min(140.0f, m_pixelsPerBeat + 8.0f);
+                    m_pixelsPerBeat = std::min(kMaxPixelsPerBeat, m_pixelsPerBeat + 8.0f);
                     InvalidateRect(m_hwnd, nullptr, FALSE);
                     break;
                 case IDM_VIEW_ZOOMOUT:
-                    m_pixelsPerBeat = std::max(24.0f, m_pixelsPerBeat - 8.0f);
+                    m_pixelsPerBeat = std::max(kMinPixelsPerBeat, m_pixelsPerBeat - 8.0f);
                     InvalidateRect(m_hwnd, nullptr, FALSE);
                     break;
                 case IDM_VIEW_ZOOMRESET:
@@ -925,6 +1076,7 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
 
                 case IDM_PLAY_PLAYPAUSE: TogglePlayback(); break;
                 case IDM_PLAY_STOP: StopPlayback(); break;
+                case IDM_PLAY_ALL: TogglePlayAll(); break;
                 case IDM_PLAY_LOOP:
                     m_isLooping = !m_isLooping;
                     InvalidateRect(m_hwnd, nullptr, FALSE);
@@ -934,6 +1086,10 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                 case IDM_TOOL_SETTINGS:  OpenModal(ModalType::Settings); break;
                 case IDM_TOOL_HELP:      OpenModal(ModalType::Help); break;
                 case IDM_TOOL_ABOUT:     OpenModal(ModalType::About); break;
+                case IDM_TOOL_LICENSE:   OpenLicenseDialog(); break;
+                case IDM_VST_SCAN:       StartVstScan(); break;
+                case IDM_VST_ADDDIR:     AddVstFolder(); break;
+                case IDM_VST_EDITOR:     OpenVstEditor(); break;
             }
             return 0;
         }
@@ -945,30 +1101,37 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
         case WM_KEYUP:
             if (wParam == VK_CONTROL) InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
-        case WM_CHAR:
-            OnChar(static_cast<WCHAR>(wParam));
-            return 0;
         case WM_LBUTTONDOWN:
-            OnLButtonDown(static_cast<float>(GET_X_LPARAM(lParam)), static_cast<float>(GET_Y_LPARAM(lParam)));
+            RelayTooltip(msg, wParam, lParam);
+            OnLButtonDown(PxToDip(GET_X_LPARAM(lParam), m_dpi), PxToDip(GET_Y_LPARAM(lParam), m_dpi));
             return 0;
         case WM_LBUTTONDBLCLK:
-            OnLButtonDblClk(static_cast<float>(GET_X_LPARAM(lParam)), static_cast<float>(GET_Y_LPARAM(lParam)));
+            OnLButtonDblClk(PxToDip(GET_X_LPARAM(lParam), m_dpi), PxToDip(GET_Y_LPARAM(lParam), m_dpi));
             return 0;
         case WM_LBUTTONUP:
-            OnLButtonUp(static_cast<float>(GET_X_LPARAM(lParam)), static_cast<float>(GET_Y_LPARAM(lParam)));
+            RelayTooltip(msg, wParam, lParam);
+            OnLButtonUp(PxToDip(GET_X_LPARAM(lParam), m_dpi), PxToDip(GET_Y_LPARAM(lParam), m_dpi));
             return 0;
         case WM_RBUTTONUP:
-            OnRButtonUp(static_cast<float>(GET_X_LPARAM(lParam)), static_cast<float>(GET_Y_LPARAM(lParam)));
+            RelayTooltip(msg, wParam, lParam);
+            OnRButtonUp(PxToDip(GET_X_LPARAM(lParam), m_dpi), PxToDip(GET_Y_LPARAM(lParam), m_dpi));
             return 0;
         case WM_MOUSEMOVE:
             if (!m_mouseTracking) {
                 TRACKMOUSEEVENT tme{ sizeof(tme), TME_LEAVE, hwnd, 0 };
                 if (TrackMouseEvent(&tme)) m_mouseTracking = true;
             }
-            OnMouseMove(static_cast<float>(GET_X_LPARAM(lParam)), static_cast<float>(GET_Y_LPARAM(lParam)));
+            UpdateButtonTip(PxToDip(GET_X_LPARAM(lParam), m_dpi), PxToDip(GET_Y_LPARAM(lParam), m_dpi));
+            RelayTooltip(msg, wParam, lParam);
+            OnMouseMove(PxToDip(GET_X_LPARAM(lParam), m_dpi), PxToDip(GET_Y_LPARAM(lParam), m_dpi));
             return 0;
         case WM_MOUSELEAVE:
             m_mouseTracking = false;
+            HideButtonTip();
+            if (m_hoverX >= 0.0f) {
+                m_hoverX = m_hoverY = -1.0f;
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
             if (!m_tipText.empty()) {
                 m_tipText.clear();
                 InvalidateRect(hwnd, nullptr, FALSE);
@@ -978,7 +1141,7 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             short delta = GET_WHEEL_DELTA_WPARAM(wParam);
             POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
             ScreenToClient(hwnd, &pt);
-            OnMouseWheel(delta, static_cast<float>(pt.x), static_cast<float>(pt.y));
+            OnMouseWheel(delta, PxToDip(pt.x, m_dpi), PxToDip(pt.y, m_dpi));
             return 0;
         }
         case WM_CLOSE:
@@ -995,19 +1158,83 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
 }
 
 void AppWindow::OnSize(UINT width, UINT height) {
-    m_width = static_cast<float>(width);
-    m_height = static_cast<float>(height);
+    m_width = PxToDip(static_cast<int>(width), m_dpi);
+    m_height = PxToDip(static_cast<int>(height), m_dpi);
 
     if (m_pRenderTarget) {
         m_pRenderTarget->Resize(D2D1::SizeU(width, height));
     }
 
-    if (m_hwndEdit) {
-        const LeftPaneLayout editLayout = ComputeLeftPaneLayout(m_toolbarHeight, m_leftPaneWidth);
-        SetWindowPos(m_hwndEdit, nullptr, static_cast<int>(editLayout.pad), static_cast<int>(editLayout.editY), static_cast<int>(editLayout.innerW), static_cast<int>(editLayout.editH), SWP_NOZORDER);
-    }
+    LayoutTextEdit();
+    SyncModalFields();
 
     InvalidateRect(m_hwnd, nullptr, FALSE);
+}
+
+// ---------------------------------------------------------------------------
+// 表示倍率
+// ---------------------------------------------------------------------------
+POINT AppWindow::ClientDipToScreen(float x, float y) const {
+    POINT pt = { DipToPx(x, m_dpi), DipToPx(y, m_dpi) };
+    ClientToScreen(m_hwnd, &pt);
+    return pt;
+}
+
+void AppWindow::LayoutTextEdit() {
+    if (!m_hwndEdit) return;
+    const LeftPaneLayout editLayout = ComputeLeftPaneLayout(m_toolbarHeight, m_leftPaneWidth, m_accCustomBuilderOpen, m_height);
+    // 暗色では枠を D2D で描くため、EDIT は枠の内側に置く
+    const float insetX = m_editIsDark ? 1.0f : 0.0f;
+    const float insetY = m_editIsDark ? 4.0f : 0.0f;
+    SetWindowPos(m_hwndEdit, nullptr, DipToPx(editLayout.pad + insetX, m_dpi), DipToPx(editLayout.editY + insetY, m_dpi),
+                 DipToPx(editLayout.innerW - insetX * 2.0f, m_dpi), DipToPx(editLayout.editH - insetY * 2.0f, m_dpi), SWP_NOZORDER);
+}
+
+void AppWindow::RebuildEditFonts() {
+    // 高さは 96 DPI 基準の値（左ペインと各欄 15px、パート名欄 20px）
+    const auto createFont = [this](float height) {
+        return CreateFontW(
+            DipToPx(height, m_dpi), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+            CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, Theme::FontName);
+    };
+    const HFONT oldEdit = m_hFontEdit;
+    const HFONT oldLarge = m_hFontFieldLarge;
+    m_hFontEdit = createFont(15.0f);
+    m_hFontFieldLarge = createFont(20.0f);
+
+    if (m_hwndEdit) {
+        SendMessageW(m_hwndEdit, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFontEdit), TRUE);
+        // 入力欄の左右に余白を付け、枠線に文字が貼り付かないようにする（WM_SETFONT の後に設定する）
+        const int margin = DipToPx(6.0f, m_dpi);
+        SendMessageW(m_hwndEdit, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(margin, margin));
+    }
+    for (int f = 0; f < FieldCount; ++f) {
+        if (!m_fields[f]) continue;
+        SendMessageW(m_fields[f], WM_SETFONT, reinterpret_cast<WPARAM>(f == FieldRename ? m_hFontFieldLarge : m_hFontEdit), TRUE);
+    }
+
+    ApplyTooltipStyle();
+
+    // 欄へ新しいフォントを設定した後で、古いフォントを破棄する
+    if (oldEdit) DeleteObject(oldEdit);
+    if (oldLarge) DeleteObject(oldLarge);
+}
+
+void AppWindow::OnDpiChanged(UINT dpi, const RECT& suggested) {
+    if (dpi == 0) return;
+    m_dpi = dpi;
+    if (!m_hwnd) return; // 生成中は Create 側で配置する
+
+    if (m_pRenderTarget) m_pRenderTarget->SetDpi(static_cast<float>(dpi), static_cast<float>(dpi));
+    RebuildEditFonts();
+    SetWindowPos(m_hwnd, nullptr, suggested.left, suggested.top,
+                 suggested.right - suggested.left, suggested.bottom - suggested.top, SWP_NOZORDER | SWP_NOACTIVATE);
+    // 寸法が変わらない場合は WM_SIZE が届かないため、ここでも配置し直す
+    RECT client{};
+    if (GetClientRect(m_hwnd, &client)) {
+        OnSize(static_cast<UINT>(client.right - client.left), static_cast<UINT>(client.bottom - client.top));
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1015,9 +1242,11 @@ void AppWindow::OnSize(UINT width, UINT height) {
 // ---------------------------------------------------------------------------
 void AppWindow::OpenModal(ModalType modal) {
     m_activeModal = modal;
+    HideButtonTip();
     if (m_hwndEdit) {
         ShowWindow(m_hwndEdit, SW_HIDE);
     }
+    SyncModalFields();
     if (modal == ModalType::TapTempo) {
         m_tapTimes.clear();
         Part* pActive = m_partManager.GetActivePart();
@@ -1031,7 +1260,352 @@ void AppWindow::CloseModal() {
     if (m_hwndEdit) {
         ShowWindow(m_hwndEdit, SW_SHOW);
     }
+    SyncModalFields();
     InvalidateRect(m_hwnd, nullptr, FALSE);
+}
+
+// ---------------------------------------------------------------------------
+// ボタンの説明（ツールチップ）と群の色
+// ---------------------------------------------------------------------------
+ID2D1SolidColorBrush* AppWindow::IconGroupBrush(IconType icon) const {
+    switch (icon) {
+        case IconType::New:
+        case IconType::Open:
+        case IconType::SaveProject: return m_pBrushIconFile;
+        case IconType::Play:
+        case IconType::Pause:
+        case IconType::Stop:
+        case IconType::Loop:        return m_pBrushIconPlay;
+        case IconType::SaveMidi:
+        case IconType::DawDrag:     return m_pBrushIconExport;
+        case IconType::Template:
+        case IconType::Merge:       return m_pBrushIconMaterial;
+        case IconType::Help:
+        case IconType::Settings:    return m_pBrushIconAssist;
+        default:                    return m_pBrushText;
+    }
+}
+
+void AppWindow::CreateButtonTooltip() {
+    INITCOMMONCONTROLSEX controls = { sizeof(controls), ICC_BAR_CLASSES };
+    InitCommonControlsEx(&controls);
+    m_hTooltip = CreateWindowExW(
+        WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
+        CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT,
+        m_hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+    if (!m_hTooltip) return;
+
+    // このアプリは共通コントロール v6 を使わないため、構造体サイズは V2 を指定する
+    TOOLINFOW info = {};
+    info.cbSize = TTTOOLINFOW_V2_SIZE;
+    info.hwnd = m_hwnd;
+    info.uId = 1;
+    info.lpszText = const_cast<LPWSTR>(L"");
+    SendMessageW(m_hTooltip, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&info));
+    SendMessageW(m_hTooltip, TTM_SETDELAYTIME, TTDT_INITIAL, MAKELPARAM(500, 0));
+    SendMessageW(m_hTooltip, TTM_SETDELAYTIME, TTDT_AUTOPOP, MAKELPARAM(8000, 0));
+    ApplyTooltipStyle();
+}
+
+// ツールチップの文字と折り返し幅を現在の倍率に合わせる
+void AppWindow::ApplyTooltipStyle() {
+    if (!m_hTooltip) return;
+    SendMessageW(m_hTooltip, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFontEdit), TRUE);
+    SendMessageW(m_hTooltip, TTM_SETMAXTIPWIDTH, 0, DipToPx(360.0f, m_dpi));
+    SendMessageW(m_hTooltip, TTM_SETTIPBKCOLOR, m_darkTheme ? ToColorRef(Theme::CardHover) : GetSysColor(COLOR_INFOBK), 0);
+    SendMessageW(m_hTooltip, TTM_SETTIPTEXTCOLOR, m_darkTheme ? ToColorRef(Theme::TextPrimary) : GetSysColor(COLOR_INFOTEXT), 0);
+}
+
+// 設定と Windows のモードから配色を選び、画面全体へ反映する
+void AppWindow::CreateTextEdit() {
+    m_editIsDark = m_darkTheme;
+    m_hwndEdit = CreateWindowExW(
+        m_editIsDark ? 0 : WS_EX_CLIENTEDGE, L"EDIT", L"",
+        WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_AUTOVSCROLL | (m_editIsDark ? 0 : WS_VSCROLL),
+        0, 0, 0, 0,
+        m_hwnd, reinterpret_cast<HMENU>(IDC_TEXT_EDIT), GetModuleHandleW(nullptr), nullptr
+    );
+
+    SetWindowLongPtrW(m_hwndEdit, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+    m_origEditWndProc = reinterpret_cast<WNDPROC>(
+        SetWindowLongPtrW(m_hwndEdit, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(EditSubclassProc))
+    );
+}
+
+// 配色が変わったときに、入力中の文字・選択・表示状態を引き継いで作り直す
+void AppWindow::RecreateTextEdit() {
+    if (!m_hwndEdit || m_editIsDark == m_darkTheme) return;
+    const HWND old = m_hwndEdit;
+    const int len = GetWindowTextLengthW(old);
+    std::wstring text(static_cast<size_t>(len) + 1, L'\0');
+    GetWindowTextW(old, text.data(), len + 1);
+    text.resize(static_cast<size_t>(len));
+    DWORD selStart = 0, selEnd = 0;
+    SendMessageW(old, EM_GETSEL, reinterpret_cast<WPARAM>(&selStart), reinterpret_cast<LPARAM>(&selEnd));
+    const bool visible = (GetWindowLongPtrW(old, GWL_STYLE) & WS_VISIBLE) != 0;
+    const bool focused = GetFocus() == old;
+    DestroyWindow(old);
+
+    CreateTextEdit();
+    RebuildEditFonts(); // フォントと左右の余白を設定する
+    SetWindowTextW(m_hwndEdit, text.c_str());
+    SendMessageW(m_hwndEdit, EM_SETSEL, selStart, selEnd);
+    LayoutTextEdit();
+    if (!visible) ShowWindow(m_hwndEdit, SW_HIDE);
+    if (focused) SetFocus(m_hwndEdit);
+}
+
+void AppWindow::PreparePopupMenu(HMENU menu) {
+    m_popupMenu.Reset();
+    if (m_darkTheme) m_popupMenu.Apply(menu, false);
+}
+
+int AppWindow::ShowMessage(const wchar_t* text, const wchar_t* caption, UINT type) {
+    if (!m_darkTheme) return MessageBoxW(m_hwnd, text, caption, type);
+    return ShowDarkMessage(m_hwnd, text, caption, type, m_settingLanguage == 1);
+}
+
+void AppWindow::ApplyTheme() {
+    m_darkTheme = m_themeMode == 2 || (m_themeMode == 0 && SystemUsesDarkMode());
+    Theme::Apply(m_darkTheme);
+    DiscardDeviceResources(); // 次の描画で新しい色のブラシを作る
+
+    if (m_hEditBrush) { DeleteObject(m_hEditBrush); m_hEditBrush = nullptr; }
+    if (m_darkTheme) m_hEditBrush = CreateSolidBrush(ToColorRef(Theme::CardBackground));
+
+    ApplyTooltipStyle();
+    if (!m_hwnd) return;
+    if (m_darkTheme || m_menuIsDark) RebuildMainMenu();
+    RecreateTextEdit();
+    const BOOL darkTitle = m_darkTheme ? TRUE : FALSE;
+    DwmSetWindowAttribute(m_hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &darkTitle, sizeof(darkTitle));
+    RedrawWindow(m_hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME);
+}
+
+void AppWindow::UpdateButtonTip(float x, float y) {
+    if (!m_hTooltip) return;
+    const TipRegion* hit = nullptr;
+    if (m_activeModal == ModalType::None && m_dragMode == DragMode::None) {
+        for (const auto& region : m_tipRegions) {
+            if (PtInRectF(region.rect, x, y)) { hit = &region; break; }
+        }
+    }
+    RECT rect = {};
+    std::wstring text;
+    if (hit) {
+        rect = { DipToPx(hit->rect.left, m_dpi), DipToPx(hit->rect.top, m_dpi),
+                 DipToPx(hit->rect.right, m_dpi), DipToPx(hit->rect.bottom, m_dpi) };
+        text = hit->text;
+    }
+    if (EqualRect(&rect, &m_tooltipRect) && text == m_tooltipText) return;
+
+    m_tooltipRect = rect;
+    m_tooltipText = std::move(text);
+    SendMessageW(m_hTooltip, TTM_POP, 0, 0);
+    TOOLINFOW info = {};
+    info.cbSize = TTTOOLINFOW_V2_SIZE;
+    info.hwnd = m_hwnd;
+    info.uId = 1;
+    info.rect = m_tooltipRect;
+    info.lpszText = const_cast<LPWSTR>(m_tooltipText.c_str());
+    SendMessageW(m_hTooltip, TTM_NEWTOOLRECTW, 0, reinterpret_cast<LPARAM>(&info));
+    SendMessageW(m_hTooltip, TTM_UPDATETIPTEXTW, 0, reinterpret_cast<LPARAM>(&info));
+}
+
+void AppWindow::RelayTooltip(UINT msg, WPARAM wParam, LPARAM lParam) {
+    if (!m_hTooltip) return;
+    MSG relay = {};
+    relay.hwnd = m_hwnd;
+    relay.message = msg;
+    relay.wParam = wParam;
+    relay.lParam = lParam;
+    SendMessageW(m_hTooltip, TTM_RELAYEVENT, 0, reinterpret_cast<LPARAM>(&relay));
+}
+
+void AppWindow::HideButtonTip() {
+    if (m_hTooltip) SendMessageW(m_hTooltip, TTM_POP, 0, 0);
+}
+
+// ---------------------------------------------------------------------------
+// モーダル内の入力欄
+// ---------------------------------------------------------------------------
+int AppWindow::FieldIndexOf(HWND hwnd) const {
+    if (!hwnd) return -1;
+    for (int f = 0; f < FieldCount; ++f) {
+        if (m_fields[f] == hwnd) return f;
+    }
+    return -1;
+}
+
+std::wstring* AppWindow::FieldModel(int field) {
+    switch (field) {
+        case FieldDashName: return &m_dashNewName;
+        case FieldRename:   return &m_renamePartName;
+        case FieldTmplName: return &m_tmplEditName;
+        case FieldTmplProg: return &m_tmplEditProg;
+        default:            return &m_tmplEditDesc;
+    }
+}
+
+D2D1_RECT_F AppWindow::FieldBoxRect(int field) const {
+    const D2D1_RECT_F card = GetModalCardRc(m_width, m_height);
+    const D2D1_RECT_F body = D2D1::RectF(card.left + 16.0f, card.top + 56.0f, card.right - 16.0f, card.bottom - 16.0f);
+    if (field == FieldDashName) return GetDashboardLayout(body).nameBox;
+    if (field == FieldRename) return RenameBoxRect(body);
+    return TemplateFieldRect(body, field - FieldTmplName);
+}
+
+void AppWindow::SyncModalFields() {
+    constexpr int kTextLimit[FieldCount] = { 60, 30, 120, 0, 120 }; // 0 は実質無制限
+    int created = -1;
+    for (int f = 0; f < FieldCount; ++f) {
+        const bool wanted =
+            (f == FieldDashName) ? (m_activeModal == ModalType::Dashboard)
+          : (f == FieldRename)   ? (m_activeModal == ModalType::RenamePart)
+          : (m_activeModal == ModalType::Templates && m_tmplEditorOpen);
+        HWND& field = m_fields[f];
+
+        if (!wanted) {
+            if (!field) continue;
+            const HWND old = field;
+            field = nullptr;
+            if (m_lastFocusedField == old) m_lastFocusedField = nullptr;
+            if (GetFocus() == old) SetFocus(m_hwnd);
+            DestroyWindow(old);
+            continue;
+        }
+
+        if (!field) {
+            const HWND edit = CreateWindowExW(
+                0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
+                0, 0, 0, 0, m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_FIELD_BASE + f)),
+                GetModuleHandleW(nullptr), nullptr);
+            if (!edit) continue;
+            SetWindowLongPtrW(edit, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+            m_origFieldWndProc = reinterpret_cast<WNDPROC>(
+                SetWindowLongPtrW(edit, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(FieldSubclassProc)));
+            SendMessageW(edit, WM_SETFONT, reinterpret_cast<WPARAM>(f == FieldRename ? m_hFontFieldLarge : m_hFontEdit), TRUE);
+            SendMessageW(edit, EM_SETLIMITTEXT, static_cast<WPARAM>(kTextLimit[f]), 0);
+            field = edit;
+            if (created < 0) created = f;
+        }
+
+        // コード側で文字列が変わっていれば欄へ反映する（入力中は一致しているので何もしない）
+        std::wstring& model = *FieldModel(f);
+        std::replace(model.begin(), model.end(), L'\r', L' ');
+        std::replace(model.begin(), model.end(), L'\n', L' ');
+        const int length = GetWindowTextLengthW(field);
+        std::wstring shown(static_cast<size_t>(length) + 1, L'\0');
+        shown.resize(static_cast<size_t>(GetWindowTextW(field, shown.data(), length + 1)));
+        if (shown != model) {
+            const std::wstring value = model;
+            SetWindowTextW(field, value.c_str());
+        }
+
+        // 1行の EDIT は縦位置をそろえられないため、文字の高さにして枠の中央へ置く
+        const D2D1_RECT_F box = FieldBoxRect(f);
+        const float height = (f == FieldRename) ? 24.0f : 18.0f;
+        SetWindowPos(field, nullptr,
+                     DipToPx(box.left + 7.0f, m_dpi), DipToPx((box.top + box.bottom - height) * 0.5f, m_dpi),
+                     DipToPx(box.right - box.left - 14.0f, m_dpi), DipToPx(height, m_dpi), SWP_NOZORDER);
+    }
+
+    // パート名欄とテンプレート名欄は開いた時点で全選択。起動画面は矢印と Enter を一覧に残す
+    if (created == FieldRename || created == FieldTmplName) FocusField(created);
+}
+
+void AppWindow::FocusField(int field) {
+    if (field < 0 || field >= FieldCount || !m_fields[field]) return;
+    SetFocus(m_fields[field]);
+    SendMessageW(m_fields[field], EM_SETSEL, 0, -1);
+}
+
+bool AppWindow::HandleFieldKey(int field, WPARAM key) {
+    if (key == VK_RETURN) {
+        if (field == FieldDashName) {
+            if (CreateProjectFromDashboard()) CloseModal();
+            else FocusField(field);
+        } else if (field == FieldRename) {
+            CommitRenameModal();
+            CloseModal();
+        } else {
+            SaveTemplateFromEditor();
+        }
+        return true;
+    }
+    if (key == VK_ESCAPE) {
+        if (field == FieldDashName) SetFocus(m_hwnd); // 1回目は欄を抜ける
+        else if (field == FieldRename) CloseModal();
+        else CloseTemplateEditor();
+        return true;
+    }
+    if (key == VK_TAB) {
+        if (field == FieldDashName) {
+            SetFocus(m_hwnd);
+        } else if (field >= FieldTmplName) {
+            const bool back = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+            const int index = field - FieldTmplName;
+            FocusField(FieldTmplName + (index + (back ? 2 : 1)) % 3);
+        }
+        return true;
+    }
+    if (key == 'A' && (GetKeyState(VK_CONTROL) & 0x8000) != 0) {
+        SendMessageW(m_fields[field], EM_SETSEL, 0, -1);
+        return true;
+    }
+    return false;
+}
+
+LRESULT CALLBACK AppWindow::FieldSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    AppWindow* pThis = reinterpret_cast<AppWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (!pThis) return DefWindowProcW(hwnd, msg, wParam, lParam);
+    const int field = pThis->FieldIndexOf(hwnd);
+
+    switch (msg) {
+        case WM_SETFOCUS:
+            pThis->m_lastFocusedField = hwnd;
+            InvalidateRect(pThis->m_hwnd, nullptr, FALSE);
+            break;
+        case WM_KILLFOCUS:
+            InvalidateRect(pThis->m_hwnd, nullptr, FALSE);
+            break;
+        case WM_LBUTTONDOWN:
+            // 起動画面の名前欄は、最初のクリックで全選択する
+            if (field == FieldDashName && GetFocus() != hwnd) {
+                pThis->FocusField(field);
+                return 0;
+            }
+            break;
+        case WM_CHAR:
+            // ファイル名に使えない文字は受け付けない
+            if (field == FieldDashName && wParam >= 0x20 &&
+                std::wstring(L"\\/:*?\"<>|").find(static_cast<wchar_t>(wParam)) != std::wstring::npos) {
+                return 0;
+            }
+            break;
+        case WM_PASTE:
+            // テンプレート欄は改行とタブを除いて貼り付ける（複数行の進行が1行目で切れないようにする）
+            if (field >= FieldTmplName && OpenClipboard(pThis->m_hwnd)) {
+                const std::wstring clip = ReadGlobalWideText(GetClipboardData(CF_UNICODETEXT));
+                CloseClipboard();
+                std::wstring text;
+                for (const wchar_t ch : clip) {
+                    if (ch != L'\r' && ch != L'\n' && ch != L'\t') text += ch;
+                }
+                const size_t limit = static_cast<size_t>(SendMessageW(hwnd, EM_GETLIMITTEXT, 0, 0));
+                DWORD selStart = 0, selEnd = 0;
+                SendMessageW(hwnd, EM_GETSEL, reinterpret_cast<WPARAM>(&selStart), reinterpret_cast<LPARAM>(&selEnd));
+                const size_t kept = static_cast<size_t>(GetWindowTextLengthW(hwnd)) - (selEnd - selStart);
+                const size_t room = limit > kept ? limit - kept : 0;
+                if (text.size() > room) text.resize(room);
+                if (!text.empty()) SendMessageW(hwnd, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(text.c_str()));
+                return 0;
+            }
+            break;
+        default:
+            break;
+    }
+    return CallWindowProcW(pThis->m_origFieldWndProc, hwnd, msg, wParam, lParam);
 }
 
 // ---------------------------------------------------------------------------
@@ -1055,6 +1629,7 @@ static UiIcon ToUiIcon(IconType type) {
         case IconType::New: return UiIcon::New;
         case IconType::Open: return UiIcon::Open;
         case IconType::Link: return UiIcon::Link;
+        case IconType::Merge: return UiIcon::Merge;
         default: return UiIcon::Count;
     }
 }
@@ -1363,17 +1938,18 @@ void AppWindow::DrawButton(
 
     m_pRenderTarget->PushAxisAlignedClip(rect, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
 
-    ID2D1SolidColorBrush* pTextBrush = isPrimary ? m_pBrushBg : m_pBrushText;
+    ID2D1SolidColorBrush* pTextBrush = isPrimary ? m_pBrushOnAccent : m_pBrushText;
+    ID2D1SolidColorBrush* pIconBrush = isPrimary ? m_pBrushOnAccent : IconGroupBrush(icon);
 
     if (icon != IconType::None && !text.empty()) {
         float iconBoxSize = std::min(rect.bottom - rect.top, 20.0f);
         D2D1_RECT_F iconRect = D2D1::RectF(rect.left + 4.0f, rect.top, rect.left + 4.0f + iconBoxSize, rect.bottom);
-        DrawIcon(icon, iconRect, pTextBrush);
+        DrawIcon(icon, iconRect, pIconBrush);
 
         D2D1_RECT_F textRect = D2D1::RectF(rect.left + iconBoxSize + 4.0f, rect.top, rect.right - 2.0f, rect.bottom);
         DrawTextSafe(text, m_pFontButton, textRect, pTextBrush);
     } else if (icon != IconType::None) {
-        DrawIcon(icon, rect, pTextBrush);
+        DrawIcon(icon, rect, pIconBrush);
     } else if (dropdown) {
         // 文字は矢印の分だけ左へ寄せ、右端に小型のV字を置く
         const float arrowW = 14.0f;
@@ -1422,7 +1998,8 @@ void AppWindow::DrawCard(
     bool isSelected,
     bool isRest,
     bool showCloseButton,
-    bool isCloseHovered
+    bool isCloseHovered,
+    bool closeVisible
 ) {
     D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(rect, 6.0f, 6.0f);
 
@@ -1449,12 +2026,12 @@ void AppWindow::DrawCard(
 
     if (!degree.empty()) {
         D2D1_RECT_F degRect = D2D1::RectF(rect.left + 8.0f, rect.top + h * 0.55f, rect.right - textRightPad, rect.bottom - 2.0f);
-        DrawTextSafe(degree, m_pFontCardDegree, degRect, m_pBrushAccent);
+        DrawTextSafe(degree, m_pFontCardDegree, degRect, isSelected ? m_pBrushAccentTextSelected : m_pBrushAccentText);
     }
 
-    if (showCloseButton) {
+    if (showCloseButton && closeVisible) {
         D2D1_RECT_F closeRc = D2D1::RectF(rect.right - 16.0f, rect.top + 2.0f, rect.right - 2.0f, rect.top + 16.0f);
-        DrawIconClose(closeRc, isCloseHovered ? m_pBrushStop : m_pBrushTextMuted);
+        DrawIconClose(closeRc, isCloseHovered ? m_pBrushStopText : m_pBrushTextMuted);
     }
 
     if (showCloseButton && !isRest) {

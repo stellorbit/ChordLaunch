@@ -53,6 +53,12 @@ add_library(clp_core STATIC
     src/core/midi_builder.cpp
     src/core/i18n.cpp
     src/audio/wasapi_synth.cpp
+    src/audio/vst3_host.cpp
+    third_party/vst3sdk/pluginterfaces/base/funknown.cpp
+    third_party/vst3sdk/pluginterfaces/base/coreiids.cpp
+    third_party/vst3sdk/public.sdk/source/vst/vstinitiids.cpp
+    src/license/license_key.cpp
+    src/license/license_manager.cpp
     src/ui/ole_dnd.cpp
     src/ui/icon_sheet.cpp
     src/ui/app_window.cpp
@@ -60,7 +66,19 @@ add_library(clp_core STATIC
     src/ui/app_window_modals.cpp
     src/ui/app_window_input.cpp
     src/ui/app_window_actions.cpp
+    src/ui/app_window_license.cpp
+    src/ui/app_window_license_ui.cpp
+    src/ui/dark_menu.cpp
+    src/ui/message_dialog.cpp
+    src/ui/app_window_vst_scan.cpp
 )
+
+# VST3 SDK (MIT, third_party/vst3sdk): 警告の抑止と Unity/PCH からの除外 (SDK のソースは無改変)
+set_source_files_properties(
+    third_party/vst3sdk/pluginterfaces/base/funknown.cpp
+    third_party/vst3sdk/pluginterfaces/base/coreiids.cpp
+    third_party/vst3sdk/public.sdk/source/vst/vstinitiids.cpp
+    PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON SKIP_PRECOMPILE_HEADERS ON COMPILE_OPTIONS "/W0")
 
 enable_target_pch(clp_core)
 
@@ -68,7 +86,9 @@ target_include_directories(clp_core PUBLIC
     src/core
     src/audio
     src/ui
+    src/license
 )
+target_include_directories(clp_core SYSTEM PRIVATE third_party/vst3sdk)
 
 target_link_libraries(clp_core PUBLIC
     d2d1.lib
@@ -77,8 +97,11 @@ target_link_libraries(clp_core PUBLIC
     ole32.lib
     comctl32.lib
     user32.lib
+    dwmapi.lib
+    advapi32.lib
     gdi32.lib
     shell32.lib
+    bcrypt.lib
 )
 
 # メイン実行ファイル (GUI / WinMain)
@@ -94,5 +117,6 @@ set_source_files_properties(resources/ChordLaunch.rc PROPERTIES OBJECT_DEPENDS
 # 自動単体テスト実行ファイル
 add_executable(clp_tests
     tests/test_main.cpp
+    tests/test_license.cpp
 )
 target_link_libraries(clp_tests PRIVATE clp_core)

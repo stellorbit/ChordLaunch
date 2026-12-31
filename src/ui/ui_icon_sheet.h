@@ -18,6 +18,7 @@ enum class UiIcon : int {
     Dawdrag,
     Keyboard,
     Zoom,
+    Merge,
     Count
 };
 

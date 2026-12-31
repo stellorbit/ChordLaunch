@@ -1,11 +1,13 @@
 #include "music_theory.hpp"
 #include "music_engine.hpp"
+#include "timeline_edit.hpp"
 #include "progression_parser.hpp"
 #include "part_manager.hpp"
 #include "midi_builder.hpp"
 #include "i18n.hpp"
 #include "wasapi_synth.hpp"
 #include "app_window_internal.hpp"
+#include "dpi_scale.hpp"
 #include "../src/version.h"
 #include <windows.h>
 #include <iostream>
@@ -2318,6 +2320,7 @@ void TestPartBarNumberingAndMarkers() {
     pm.AddPart("Verse", "C", MusicalMode::Major);
     pm.AddPart("Chorus", "C", MusicalMode::Major);
     auto& parts = pm.GetParts();
+    for (auto& p : parts) p.bars = ProgressionParser::Parse("| C | G | Am | F |", "C", MusicalMode::Major);
     TEST_ASSERT(parts.size() == 2, "Two parts created");
     const int len0 = PartManager::PartLengthTicks(parts[0]);
     TEST_ASSERT(len0 == 4 * TICKS_PER_BAR_4_4, "Part length is the sum of bar ticks");
@@ -2748,6 +2751,9 @@ void TestMidiCrossBarTiming() {
     }
 }
 
+void TestLicense();
+void TestVst3Host();
+
 // 小節内コード列の比較（休符か否か・ルート名・長さ）
 static bool SameLayout(const std::vector<Bar>& a, const std::vector<Bar>& b) {
     if (a.size() != b.size()) return false;
@@ -2845,6 +2851,195 @@ void TestCrossBarTextRoundTrip() {
     }
 }
 
+void TestStage1EmptyNewPart() {
+    std::cout << "[TEST] Stage1: new part starts as one full-rest bar\n";
+
+    PartManager pm;
+    Part& added = pm.AddPart("New Part");
+    TEST_ASSERT(added.bars.size() == 1 && added.bars[0].chords.size() == 1 && added.bars[0].chords[0].isRest,
+                "New part is one bar holding a single rest");
+    TEST_ASSERT(added.bars[0].chords[0].durationTicks == TICKS_PER_BAR_4_4, "The rest fills the whole bar");
+    TEST_ASSERT(TimelineEdit::AppendTick(added.bars) == 0, "Appending to a new part starts at bar 1");
+    auto midi = MidiBuilder::BuildMidi(added.bars, 120);
+    TEST_ASSERT(ScanMidiNotes(midi).onTicks.empty(), "New part exports no notes");
+
+    const size_t count = pm.GetParts().size();
+    std::string json = pm.SerializeProject("EmptyPart", VoicingStyle::RootPosition, 0, 480);
+    PartManager loaded;
+    std::string title; VoicingStyle voicing = VoicingStyle::RootPosition; int bass = 0; int grid = 0;
+    TEST_ASSERT(loaded.DeserializeProject(json, title, voicing, bass, grid), "Project with an empty part deserializes");
+    TEST_ASSERT(loaded.GetParts().size() == count, "Part count survives save/load");
+    const Part& back = loaded.GetParts().back();
+    TEST_ASSERT(back.bars.size() == 1 && back.bars[0].chords.size() == 1 && back.bars[0].chords[0].isRest,
+                "Empty part stays empty after save/load (no default progression)");
+}
+
+void TestStage1UnknownTokens() {
+    std::cout << "[TEST] Stage1: unreadable chord tokens are reported\n";
+
+    using Tokens = std::vector<std::string>;
+    auto unknown = [](const std::string& text) {
+        return ProgressionParser::FindUnknownTokens(ProgressionParser::Parse(text, "C", MusicalMode::Major));
+    };
+
+    TEST_ASSERT(unknown("H7 | C") == Tokens{ "H7" }, "H7 is reported");
+    TEST_ASSERT(unknown("| H7 | C | H7 | X |") == (Tokens{ "H7", "X" }), "Duplicates are reported once, in order");
+    TEST_ASSERT(unknown("| C | Am7 | F/A | Bbmaj7 |").empty(), "Chord symbols are accepted");
+    TEST_ASSERT(unknown("1 5 6m 4").empty(), "Degree input is accepted");
+    TEST_ASSERT(unknown("| IV | V | iii | vi |").empty(), "Roman numerals are accepted");
+    TEST_ASSERT(unknown("| R | _ | N.C. | . |").empty(), "Rest tokens are accepted");
+    TEST_ASSERT(unknown("| C - - - | - _ G - |").empty(), "Continuation and rest markers are accepted");
+    TEST_ASSERT(unknown("| C % G = | % |").empty(), "Repeat marks are accepted");
+    TEST_ASSERT(unknown("").empty() && unknown("|  |").empty(), "Empty text reports nothing");
+}
+
+void TestStage1ExtendBarsForResize() {
+    std::cout << "[TEST] Stage1: card can be stretched beyond the last bar\n";
+
+    const auto base = ProgressionParser::Parse("| C | G |", "C", MusicalMode::Major);
+    const int bar = TICKS_PER_BAR_4_4;
+
+    auto same = base;
+    TimelineEdit::EnsureBarsCoverTick(same, 2 * bar, 4, 4);
+    TEST_ASSERT(same.size() == 2, "No bar is added when the end is already covered");
+
+    auto one = base;
+    TimelineEdit::EnsureBarsCoverTick(one, 2 * bar + 1, 4, 4);
+    TEST_ASSERT(one.size() == 3 && one[2].barNumber == 3 && one[2].chords.size() == 1 && one[2].chords[0].isRest,
+                "One rest bar is added past the end");
+
+    auto two = base;
+    TimelineEdit::EnsureBarsCoverTick(two, 3 * bar + bar / 2, 4, 4);
+    TEST_ASSERT(two.size() == 4, "Two bars are added for a longer stretch");
+    auto res = TimelineEdit::ResizeChordSpan(two, bar, bar, 3 * bar + bar / 2, TICKS_PER_BEAT);
+    TEST_ASSERT(res.selectedBar == 1 && res.selectedChord >= 0 && res.bars.size() == 4, "Last card stretches into the added bars");
+    TEST_ASSERT(res.bars[1].chords[res.selectedChord].durationTicks == 2 * bar + bar / 2, "Stretched card keeps one card of 2.5 bars");
+    TEST_ASSERT(res.bars[0].chords.size() == 1 && res.bars[0].chords[0].rootName == "C", "Earlier bars are unchanged");
+
+    auto waltz = ProgressionParser::Parse("| C |", "C", MusicalMode::Major, 3, 4);
+    TimelineEdit::EnsureBarsCoverTick(waltz, TICKS_PER_BEAT * 3 + 1, 3, 4);
+    TEST_ASSERT(waltz.size() == 2 && waltz[1].GetTotalTicks() == TICKS_PER_BEAT * 3, "Added bars follow the part time signature");
+
+    std::vector<Bar> empty;
+    TimelineEdit::EnsureBarsCoverTick(empty, 1, 0, 0);
+    TEST_ASSERT(empty.size() == 1 && empty[0].GetTotalTicks() == bar, "Invalid time signature falls back to 4/4");
+}
+
+void TestDpiScale() {
+    std::cout << "[TEST] DPI scale: DIP / pixel conversion and work area clamp\n";
+
+    TEST_ASSERT(PxToDip(342, 96) == 342.0f && DipToPx(342.0f, 96) == 342, "96 DPI is identity");
+    TEST_ASSERT(PxToDip(150, 120) == 120.0f && DipToPx(120.0f, 120) == 150, "125% conversion");
+    TEST_ASSERT(PxToDip(150, 144) == 100.0f && DipToPx(100.0f, 144) == 150, "150% conversion");
+    TEST_ASSERT(DipToPx(342.0f, 120) == 427, "Fraction is truncated");
+    TEST_ASSERT(PxToDip(640, 0) == 640.0f && DipToPx(640.0f, 0) == 640, "DPI 0 falls back to 96");
+
+    int mismatches = 0;
+    for (const UINT dpi : { 96u, 120u, 144u, 168u, 192u, 240u, 288u, 480u }) {
+        for (int px = -4096; px <= 16384; ++px) {
+            if (DipToPx(PxToDip(px, dpi), dpi) != px) ++mismatches;
+        }
+    }
+    TEST_ASSERT(mismatches == 0, "Pixel -> DIP -> pixel round trip is exact");
+
+    const RECT work{ 0, 0, 1920, 1032 };
+    const RECT inside = ClampToWorkArea(RECT{ 100, 50, 1380, 720 }, work);
+    TEST_ASSERT(inside.left == 100 && inside.top == 50 && inside.right == 1380 && inside.bottom == 720,
+                "Window inside the work area is unchanged");
+    const RECT large = ClampToWorkArea(RECT{ 100, 50, 2660, 1390 }, work);
+    TEST_ASSERT(large.left == 0 && large.top == 0 && large.right == 1920 && large.bottom == 1032,
+                "Oversized window is limited to the work area");
+    const RECT secondary{ -1920, 0, 0, 1040 };
+    const RECT moved = ClampToWorkArea(RECT{ -200, 900, 1720, 1905 }, secondary);
+    TEST_ASSERT(moved.left == -1920 && moved.top == 35 && moved.right == 0 && moved.bottom == 1040,
+                "Window is moved inside a monitor with negative coordinates");
+}
+
+void TestAutoVoicing() {
+    std::cout << "[TEST] Stage6A: auto inversion of the selected range\n";
+
+    auto make = [](const char* symbol) {
+        ChordToken chord = MusicEngine::ParseChordSymbol(symbol, "C", MusicalMode::Major);
+        chord.SetTicks(TICKS_PER_BEAT);
+        return chord;
+    };
+    auto barOf = [](std::initializer_list<ChordToken> chords) {
+        Bar bar;
+        bar.chords.assign(chords.begin(), chords.end());
+        return std::vector<Bar>{ bar };
+    };
+    auto notesOf = [](const ChordToken& chord) {
+        return MusicEngine::GetChordMidiNotes(chord, 4, VoicingStyle::RootPosition, chord.inversion, 0);
+    };
+    const std::vector<int> all = { 0, TICKS_PER_BEAT, TICKS_PER_BEAT * 2, TICKS_PER_BEAT * 3 };
+
+    std::vector<Bar> empty;
+    TEST_ASSERT(MusicEngine::AutoVoiceBars(empty, all, 4, VoicingStyle::RootPosition) == 0, "No bars: nothing changes");
+
+    auto single = barOf({ make("C") });
+    TEST_ASSERT(MusicEngine::AutoVoiceBars(single, all, 4, VoicingStyle::RootPosition) == 0, "First chord C keeps root position");
+
+    auto pair = barOf({ make("C"), make("G") });
+    TEST_ASSERT(MusicEngine::AutoVoiceBars(pair, {}, 4, VoicingStyle::RootPosition) == 0, "Empty selection: nothing changes");
+    TEST_ASSERT(MusicEngine::AutoVoiceBars(pair, all, 4, VoicingStyle::RootPosition) == 1, "G after C is re-voiced");
+    TEST_ASSERT(notesOf(pair[0].chords[1]) == std::vector<int>({ 59, 62, 67 }), "G after C becomes B3 D4 G4");
+
+    auto unselected = barOf({ make("C"), make("G") });
+    TEST_ASSERT(MusicEngine::AutoVoiceBars(unselected, { 0 }, 4, VoicingStyle::RootPosition) == 0, "Unselected chord is kept");
+
+    auto withRest = barOf({ make("C"), make("R"), make("G") });
+    MusicEngine::AutoVoiceBars(withRest, all, 4, VoicingStyle::RootPosition);
+    TEST_ASSERT(notesOf(withRest[0].chords[2]) == std::vector<int>({ 59, 62, 67 }), "Rest does not reset the previous chord");
+
+    ChordToken fixed = make("G");
+    fixed.inversion = 2;
+    auto manual = barOf({ make("C"), fixed });
+    TEST_ASSERT(MusicEngine::AutoVoiceBars(manual, all, 4, VoicingStyle::RootPosition) == 0, "Specified inversion is kept");
+    TEST_ASSERT(manual[0].chords[1].inversion == 2 && manual[0].chords[1].octaveOffset == 0, "Specified inversion unchanged");
+
+    // 長い進行でもオクターブは -1〜+1 に収まる
+    std::vector<Bar> longRun;
+    std::vector<int> ticks;
+    const char* symbols[] = { "C", "Am", "F", "G7", "Em", "A7", "Dm7", "G", "Cmaj7", "E7", "Am", "F" };
+    int tick = 0;
+    for (const char* symbol : symbols) {
+        longRun.push_back(barOf({ make(symbol) })[0]);
+        ticks.push_back(TimelineEdit::BarStartTick(longRun, static_cast<int>(longRun.size()) - 1));
+        ++tick;
+    }
+    TEST_ASSERT(MusicEngine::AutoVoiceBars(longRun, ticks, 4, VoicingStyle::RootPosition) > 0, "Progression is re-voiced");
+    bool inRange = tick == 12;
+    for (const auto& bar : longRun) {
+        const ChordToken& chord = bar.chords[0];
+        inRange = inRange && chord.octaveOffset >= -1 && chord.octaveOffset <= 1 && chord.inversion >= 0 && chord.inversion <= 3;
+    }
+    TEST_ASSERT(inRange, "Inversion and octave stay within range");
+}
+
+void TestNextPlayablePart() {
+    std::cout << "[TEST] Stage6B: order of parts in play-all\n";
+
+    ChordToken chord = MusicEngine::ParseChordSymbol("C", "C", MusicalMode::Major);
+    ChordToken rest = MusicEngine::ParseChordSymbol("R", "C", MusicalMode::Major);
+    auto partOf = [](const ChordToken& token) {
+        Part part;
+        Bar bar;
+        bar.chords.push_back(token);
+        part.bars.push_back(bar);
+        return part;
+    };
+
+    TEST_ASSERT(PartManager::NextPlayablePart({}, -1) == -1, "No parts");
+    TEST_ASSERT(PartManager::NextPlayablePart({ partOf(chord) }, -1) == 0, "Single part starts at 0");
+    TEST_ASSERT(PartManager::NextPlayablePart({ partOf(chord) }, 0) == -1, "Single part ends");
+
+    const std::vector<Part> parts = { partOf(rest), partOf(chord), Part{}, partOf(chord), partOf(rest) };
+    TEST_ASSERT(PartManager::NextPlayablePart(parts, -1) == 1, "Rest-only first part is skipped");
+    TEST_ASSERT(PartManager::NextPlayablePart(parts, 1) == 3, "Empty part is skipped");
+    TEST_ASSERT(PartManager::NextPlayablePart(parts, 3) == -1, "Trailing rest-only part ends the song");
+    TEST_ASSERT(PartManager::NextPlayablePart(parts, 99) == -1, "Out of range index");
+}
+
 int main() {
     std::cout << "========================================\n";
     std::cout << "ChordLaunch C++20 Core Test Suite\n";
@@ -2891,6 +3086,14 @@ int main() {
     TestSaveSafetyRegression();
     TestMidiCrossBarTiming();
     TestCrossBarTextRoundTrip();
+    TestStage1EmptyNewPart();
+    TestStage1UnknownTokens();
+    TestStage1ExtendBarsForResize();
+    TestDpiScale();
+    TestAutoVoicing();
+    TestNextPlayablePart();
+    TestLicense();
+    TestVst3Host();
 
     std::cout << "========================================\n";
     std::cout << "Tests Passed: " << g_passCount << ", Failed: " << g_failCount << "\n";

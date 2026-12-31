@@ -33,123 +33,34 @@ void AppWindow::OnLButtonDown(float x, float y) {
         }
     }
 
-    // ---------------- 1. 上部ツールバー (2段構成。座標は描画と共通のレイアウト) ----------------
+    // ---------------- 1. 上部ツールバー (座標は描画と共通のレイアウト) ----------------
     if (y >= 0 && y <= m_toolbarHeight) {
         const ToolbarLayout L = ComputeToolbarLayout(m_width);
 
-        // --- 上段 (y = 0 〜 38px) ---
-        if (y <= 38.0f) {
-            if (PtInRectF(L.fileNew, x, y)) {
-                DoFileNew();
-                return;
-            }
-            if (PtInRectF(L.fileOpen, x, y)) {
-                DoFileOpen();
-                return;
-            }
-            if (PtInRectF(L.fileSave, x, y)) {
-                DoFileSave();
-                return;
-            }
-            if (PtInRectF(L.play, x, y)) {
-                TogglePlayback();
-                return;
-            }
-            if (PtInRectF(L.stop, x, y)) {
-                StopPlayback();
-                return;
-            }
-            if (PtInRectF(L.loop, x, y)) {
-                m_isLooping = !m_isLooping;
-                InvalidateRect(m_hwnd, nullptr, FALSE);
-                return;
-            }
-            // 全体マージ (新規パート生成)
-            if (PtInRectF(L.merge, x, y)) {
-                DoMergeAllToNewPart();
-                return;
-            }
-            if (PtInRectF(L.settings, x, y)) {
-                OpenModal(ModalType::Settings);
-                return;
-            }
-            if (PtInRectF(L.help, x, y)) {
-                OpenModal(ModalType::Help);
-                return;
-            }
-            if (PtInRectF(L.templates, x, y)) {
-                OpenModal(ModalType::Templates);
-                return;
-            }
-            if (PtInRectF(L.dawDrag, x, y)) {
-                StartDawDrag();
-                return;
-            }
-            if (PtInRectF(L.midiSave, x, y)) {
-                DoMidiSaveAs();
-                return;
-            }
-            return;
-        }
-
-        // パート連動リンク（下段右端）のオン・オフ
-        if (PtInRectF(L.link, x, y)) {
-            m_linkEnabled = !m_linkEnabled;
-            SetStatusMessage(m_linkEnabled
-                ? TR(L"パート連動: オン（キー・モード・BPMの変更を同じ値のパートへ反映）", L"Part link: ON (key/mode/BPM changes apply to parts sharing the same value)")
-                : TR(L"パート連動: オフ（アクティブなパートのみ変更）", L"Part link: OFF (changes apply to the active part only)"));
+        if (PtInRectF(L.fileNew, x, y)) {
+            DoFileNew();
+        } else if (PtInRectF(L.fileOpen, x, y)) {
+            DoFileOpen();
+        } else if (PtInRectF(L.fileSave, x, y)) {
+            DoFileSave();
+        } else if (PtInRectF(L.play, x, y)) {
+            TogglePlayback();
+        } else if (PtInRectF(L.stop, x, y)) {
+            StopPlayback();
+        } else if (PtInRectF(L.loop, x, y)) {
+            m_isLooping = !m_isLooping;
             InvalidateRect(m_hwnd, nullptr, FALSE);
-            return;
+        } else if (PtInRectF(L.settings, x, y)) {
+            OpenModal(ModalType::Settings);
+        } else if (PtInRectF(L.help, x, y)) {
+            OpenModal(ModalType::Help);
+        } else if (PtInRectF(L.templates, x, y)) {
+            OpenModal(ModalType::Templates);
+        } else if (PtInRectF(L.dawDrag, x, y)) {
+            StartDawDrag();
+        } else if (PtInRectF(L.midiSave, x, y)) {
+            DoMidiSaveAs();
         }
-
-        // --- 下段 (y = 38 〜 74px): キー, スケール, BPM, TAP, 音色, ボイシング, ベース, グリッド ---
-        // ラベル／値のどちらをクリックしても同じプルダウンを開く
-        auto openMenu = [&](const D2D1_RECT_F& lbl, const D2D1_RECT_F& val, void (AppWindow::*show)(float, float)) -> bool {
-            if (!PtInRectF(lbl, x, y) && !PtInRectF(val, x, y)) return false;
-            POINT btnPt = { static_cast<LONG>(lbl.left), static_cast<LONG>(val.bottom) };
-            ClientToScreen(m_hwnd, &btnPt);
-            (this->*show)(static_cast<float>(btnPt.x), static_cast<float>(btnPt.y));
-            return true;
-        };
-
-        if (openMenu(L.keyLbl, L.key, &AppWindow::ShowKeyMenu)) return;
-        if (openMenu(L.scaleLbl, L.scale, &AppWindow::ShowScaleMenu)) return;
-
-        // BPM 上下スピンボタン
-        bool isShift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
-        int step = isShift ? 5 : 1;
-
-        if (PtInRectF(L.spinUp, x, y)) {
-            Part* pActive = m_partManager.GetActivePart();
-            if (pActive) {
-                const bool linked = IsPartLinkActive();
-                m_partManager.ApplyBpm(std::min(280, pActive->bpm + step), linked);
-                InvalidateRect(m_hwnd, nullptr, FALSE);
-            }
-            return;
-        }
-        if (PtInRectF(L.spinDown, x, y)) {
-            Part* pActive = m_partManager.GetActivePart();
-            if (pActive) {
-                const bool linked = IsPartLinkActive();
-                m_partManager.ApplyBpm(std::max(40, pActive->bpm - step), linked);
-                InvalidateRect(m_hwnd, nullptr, FALSE);
-            }
-            return;
-        }
-
-        // TAP テンポ (モーダル起動)
-        if (PtInRectF(L.tap, x, y)) {
-            OpenModal(ModalType::TapTempo);
-            HandleTapTempo();
-            return;
-        }
-
-        if (openMenu(L.soundLbl, L.sound, &AppWindow::ShowPresetMenu)) return;
-        if (openMenu(L.voicingLbl, L.voicing, &AppWindow::ShowVoicingMenu)) return;
-        if (openMenu(L.bassLbl, L.bass, &AppWindow::ShowBassMenu)) return;
-        if (openMenu(L.inputLbl, L.input, &AppWindow::ShowInputGridMenu)) return;
-        if (openMenu(L.gridLbl, L.grid, &AppWindow::ShowGridMenu)) return;
         return;
     }
 
@@ -157,7 +68,7 @@ void AppWindow::OnLButtonDown(float x, float y) {
     float mainY = m_toolbarHeight;
     if (x >= 0 && x <= m_leftPaneWidth && y > mainY && y < m_height - 22.0f) {
         // 描画と共通のレイアウト（上から: ダイアトニック → テキスト入力 → カスタムコードビルダー）
-        const LeftPaneLayout L = ComputeLeftPaneLayout(mainY, m_leftPaneWidth);
+        const LeftPaneLayout L = ComputeLeftPaneLayout(mainY, m_leftPaneWidth, m_accCustomBuilderOpen, m_height);
         const float pad = L.pad;
         const float innerW = L.innerW;
 
@@ -169,8 +80,7 @@ void AppWindow::OnLButtonDown(float x, float y) {
                 m_diatonicChordTypeTab = t;
                 InvalidateRect(m_hwnd, nullptr, FALSE);
             } else {
-                POINT btnPt = { static_cast<LONG>(rcTab.left), static_cast<LONG>(rcTab.bottom) };
-                ClientToScreen(m_hwnd, &btnPt);
+                const POINT btnPt = ClientDipToScreen(rcTab.left, rcTab.bottom);
                 ShowDiatonicVariantMenu(static_cast<float>(btnPt.x), static_cast<float>(btnPt.y));
             }
             return;
@@ -209,15 +119,26 @@ void AppWindow::OnLButtonDown(float x, float y) {
                 return;
             }
         }
-        // 反映ボタン（テキスト入力 → タイムライン追記、反映後にテキストを消去）
-        if (PtInRectF(D2D1::RectF(pad, L.applyY, pad + innerW, L.applyY + L.applyH), x, y)) {
+        // 末尾に追加（テキスト入力 → タイムライン追記、追記後にテキストを消去）
+        if (PtInRectF(AppendButtonRect(L, pad), x, y)) {
             SyncTextToTimeline();
+            return;
+        }
+        // 直前に追記した入力を欄へ呼び戻す
+        if (PtInRectF(RecallButtonRect(L, pad), x, y)) {
+            if (m_hwndEdit && !m_lastAppliedText.empty()) {
+                SetWindowTextW(m_hwndEdit, m_lastAppliedText.c_str());
+                SetFocus(m_hwndEdit);
+                const int end = GetWindowTextLengthW(m_hwndEdit);
+                SendMessageW(m_hwndEdit, EM_SETSEL, static_cast<WPARAM>(end), static_cast<LPARAM>(end));
+            }
             return;
         }
 
         // カスタムコードビルダー格納・展開ヘッダー
         if (PtInRectF(D2D1::RectF(pad, L.builderHeaderY, pad + innerW, L.builderHeaderY + 19.0f), x, y)) {
             m_accCustomBuilderOpen = !m_accCustomBuilderOpen;
+            LayoutTextEdit(); // 閉じた分は入力欄を広げる
             InvalidateRect(m_hwnd, nullptr, FALSE);
             return;
         }
@@ -350,27 +271,46 @@ void AppWindow::OnLButtonDown(float x, float y) {
     if (x >= centerX && x <= centerX + centerW) {
         // パートタブバー
         if (y >= mainY && y <= mainY + m_partTabHeight) {
-            if (!m_showRightPane && PtInRectF(D2D1::RectF(centerX + centerW - 108.0f, mainY + 3.0f, centerX + centerW - 8.0f, mainY + m_partTabHeight - 3.0f), x, y)) {
+            const auto& parts = m_partManager.GetParts();
+            const PartTabLayout layout = ComputePartTabLayout(centerX, centerW, mainY, m_partTabHeight, parts.size(), m_showRightPane);
+            if (!m_showRightPane && PtInRectF(layout.expand, x, y)) {
                 m_showRightPane = true;
                 InvalidateRect(m_hwnd, nullptr, FALSE);
                 return;
             }
 
-            const auto& parts = m_partManager.GetParts();
-            float rightReserve = m_showRightPane ? 8.0f : 114.0f;
-            float availTotalW = std::max(200.0f, centerW - 8.0f - rightReserve);
-            size_t totalTabs = parts.empty() ? 1 : parts.size();
-            bool compactAdd = (availTotalW < totalTabs * 86.0f + 68.0f);
-            float addBtnW = compactAdd ? 32.0f : 66.0f;
-            float availTabsW = std::max(120.0f, availTotalW - addBtnW - 6.0f);
-            float pTabW = std::clamp((availTabsW - static_cast<float>(totalTabs) * 3.0f) / static_cast<float>(totalTabs), 32.0f, 120.0f);
+            if (PtInRectF(layout.add, x, y)) {
+                PushUndo();
+                m_isMergedView = false;
+                m_partManager.AddPart("New Part");
+                ClearSelection(); // 前のパートの選択位置を持ち越さない
+                SyncTimelineToText();
+                InvalidateRect(m_hwnd, nullptr, FALSE);
+                return;
+            }
+            if (PtInRectF(layout.playAll, x, y)) {
+                TogglePlayAll();
+                return;
+            }
+            // 全パート結合 (新規パートへ複製)
+            if (PtInRectF(layout.merge, x, y)) {
+                DoMergeAllToNewPart();
+                return;
+            }
 
-            float curX = centerX + 8.0f;
+            const float pTabW = layout.tabW;
+            float curX = layout.startX;
             float tabH = m_partTabHeight - 3.0f;
             float ty = mainY + 3.0f;
 
             for (size_t i = 0; i < parts.size(); ++i) {
                 if (PtInRectF(D2D1::RectF(curX, ty, curX + pTabW, ty + tabH), x, y)) {
+                    // 選択中タブの鉛筆は名称変更
+                    if (!m_isMergedView && static_cast<int>(i) == m_partManager.GetActiveIndex() &&
+                        pTabW >= kTabPencilMinWidth && x >= curX + pTabW - kTabPencilWidth) {
+                        OpenRenamePartModal(static_cast<int>(i));
+                        return;
+                    }
                     m_isMergedView = false;
                     m_partManager.SetActiveIndex(static_cast<int>(i));
                     ClearSelection(); // 別パートの添字・tickを持ち越さない
@@ -381,15 +321,12 @@ void AppWindow::OnLButtonDown(float x, float y) {
                 curX += pTabW + 3.0f;
             }
 
-            curX += 2.0f;
-            if (PtInRectF(D2D1::RectF(curX, ty, curX + addBtnW, mainY + m_partTabHeight - 3.0f), x, y)) {
-                PushUndo();
-                m_isMergedView = false;
-                m_partManager.AddPart("New Part");
-                SyncTimelineToText();
-                InvalidateRect(m_hwnd, nullptr, FALSE);
-                return;
-            }
+            return;
+        }
+
+        // パートタブ直下の帯 (キー、スケール、BPM、TAP、全パートに反映)
+        if (y > mainY + m_partTabHeight && y < mainY + m_partTabHeight + kPartBandHeight) {
+            HandlePartBandClick(x, y, centerX, mainY + m_partTabHeight, centerW);
             return;
         }
 
@@ -439,29 +376,34 @@ void AppWindow::OnLButtonDown(float x, float y) {
                         }
                     }
                     if (clickedNote >= 0) {
-                        m_synth.PlayChord({ clickedNote });
+                        PlayOnActiveBackend({ clickedNote });
                     }
                     return;
                 }
             }
 
-            float ctrlY = dockY + (curDockH - 22.0f) * 0.5f;
-            float kbToggleX = centerX + centerW - 124.0f;
-            if (PtInRectF(D2D1::RectF(kbToggleX, ctrlY, kbToggleX + 32.0f, ctrlY + 22.0f), x, y)) {
+            const DockControlRects dock = ComputeDockControls(centerX, dockY, centerW, curDockH, m_showKeyboard);
+            if (PtInRectF(dock.keyboard, x, y)) {
                 m_showKeyboard = !m_showKeyboard;
                 InvalidateRect(m_hwnd, nullptr, FALSE);
                 return;
             }
-
-            float zoomX = centerX + centerW - 84.0f;
-            if (PtInRectF(D2D1::RectF(zoomX + 22.0f, ctrlY, zoomX + 46.0f, ctrlY + 22.0f), x, y)) {
-                m_pixelsPerBeat = std::max(24.0f, m_pixelsPerBeat - 8.0f);
+            if (PtInRectF(dock.minus, x, y)) {
+                m_pixelsPerBeat = std::max(kMinPixelsPerBeat, m_pixelsPerBeat - 8.0f);
                 InvalidateRect(m_hwnd, nullptr, FALSE);
                 return;
             }
-            if (PtInRectF(D2D1::RectF(zoomX + 50.0f, ctrlY, zoomX + 74.0f, ctrlY + 22.0f), x, y)) {
-                m_pixelsPerBeat = std::min(140.0f, m_pixelsPerBeat + 8.0f);
+            if (PtInRectF(dock.plus, x, y)) {
+                m_pixelsPerBeat = std::min(kMaxPixelsPerBeat, m_pixelsPerBeat + 8.0f);
                 InvalidateRect(m_hwnd, nullptr, FALSE);
+                return;
+            }
+            if (PtInRectF(dock.home, x, y)) {
+                ScrollTimelineToStart();
+                return;
+            }
+            if (PtInRectF(dock.fit, x, y)) {
+                FitTimelineToSong();
                 return;
             }
             return;
@@ -478,7 +420,7 @@ void AppWindow::OnLButtonDown(float x, float y) {
         }
 
         // タイムラインルーラー (上部クリック・ドラッグで再生ヘッドをシーク移動)
-        float rulerY = mainY + m_partTabHeight;
+        float rulerY = mainY + m_partTabHeight + kPartBandHeight;
         if (y >= rulerY && y < rulerY + m_rulerHeight) {
             float relX = (x - centerX) + m_timelineScrollX;
             if (relX >= 0.0f) {
@@ -492,7 +434,7 @@ void AppWindow::OnLButtonDown(float x, float y) {
         }
 
         // コードカードトラック
-        float cardY = mainY + m_partTabHeight + m_rulerHeight + 5.0f;
+        float cardY = mainY + m_partTabHeight + kPartBandHeight + m_rulerHeight + 5.0f;
         float cardH = m_cardTrackHeight - 10.0f;
 
         if (y >= cardY && y <= cardY + cardH) {
@@ -522,7 +464,7 @@ void AppWindow::OnLButtonDown(float x, float y) {
 
                     if (PtInRectF(cardRc, x, y)) {
                         D2D1_RECT_F closeRc = D2D1::RectF(cardRc.right - 16.0f, cardRc.top + 2.0f, cardRc.right - 2.0f, cardRc.top + 16.0f);
-                        if (!m_isMergedView && PtInRectF(closeRc, x, y)) {
+                        if (!m_isMergedView && cardRc.right - cardRc.left >= kCardCloseMinWidth && PtInRectF(closeRc, x, y)) {
                             PushUndo();
                             if (bars[b].chords.size() > 1) {
                                 bars[b].chords[ci].isRest = true;
@@ -627,157 +569,274 @@ void AppWindow::OnLButtonDown(float x, float y) {
 
     // ---------------- 4. 右ペイン ----------------
     if (x >= m_width - rightW && m_showRightPane) {
-        float pad = 12.0f;
-        float innerW = rightW - pad * 2.0f;
-        bool use7th = MusicEngine::IsSeventhDiatonicTab(m_diatonicChordTypeTab);
+        HandleRightPaneClick(x, y);
+    }
+}
 
-        // 右ペイン 3和音 / 7th 切り替え ＆ 格納ボタン
-        if (PtInRectF(D2D1::RectF(m_width - pad - 122.0f, mainY + 5.0f, m_width - pad - 90.0f, mainY + 25.0f), x, y)) {
-            // 7th系のときだけ3和音へ戻す（sus4 等の非7thバリエーションは維持する）
-            if (use7th) m_diatonicChordTypeTab = 0;
+bool AppWindow::HandlePartBandClick(float x, float y, float left, float top, float width) {
+    const PartBandLayout L = ComputePartBand(left, top, width);
+
+    if (PtInRectF(L.link, x, y)) {
+        m_linkEnabled = !m_linkEnabled;
+        SetStatusMessage(m_linkEnabled
+            ? TR(L"全パートに反映: オン（キー・モード・BPMの変更を同じ値のパートへ反映）", L"All parts: On (key/mode/BPM changes apply to parts sharing the same value)")
+            : TR(L"全パートに反映: オフ（表示中のパートだけを変更）", L"All parts: Off (changes apply to the active part only)"));
+        InvalidateRect(m_hwnd, nullptr, FALSE);
+        return true;
+    }
+
+    // ラベル／値のどちらをクリックしても同じプルダウンを開く
+    auto openMenu = [&](const D2D1_RECT_F& lbl, const D2D1_RECT_F& val, void (AppWindow::*show)(float, float)) -> bool {
+        if (!PtInRectF(lbl, x, y) && !PtInRectF(val, x, y)) return false;
+        const POINT btnPt = ClientDipToScreen(lbl.left, val.bottom);
+        (this->*show)(static_cast<float>(btnPt.x), static_cast<float>(btnPt.y));
+        return true;
+    };
+    if (openMenu(L.keyLbl, L.key, &AppWindow::ShowKeyMenu)) return true;
+    if (openMenu(L.scale, L.scale, &AppWindow::ShowScaleMenu)) return true;
+
+    // BPM 上下スピンボタン (Shiftで5ずつ)
+    const bool up = PtInRectF(L.spinUp, x, y);
+    if (up || PtInRectF(L.spinDown, x, y)) {
+        const int step = (GetKeyState(VK_SHIFT) & 0x8000) != 0 ? 5 : 1;
+        Part* pActive = m_partManager.GetActivePart();
+        if (pActive) {
+            const bool linked = IsPartLinkActive();
+            m_partManager.ApplyBpm(up ? std::min(280, pActive->bpm + step) : std::max(40, pActive->bpm - step), linked);
             InvalidateRect(m_hwnd, nullptr, FALSE);
+        }
+        return true;
+    }
+
+    // TAP テンポ (モーダル起動)
+    if (PtInRectF(L.tap, x, y)) {
+        OpenModal(ModalType::TapTempo);
+        HandleTapTempo();
+        return true;
+    }
+    return false;
+}
+
+const ChordToken* AppWindow::InspectorChord() const {
+    const Part* pActive = m_partManager.GetActivePart();
+    if (!pActive || m_isMergedView) return nullptr;
+    if (m_selectedBarIndex < 0 || m_selectedBarIndex >= static_cast<int>(pActive->bars.size())) return nullptr;
+    const auto& bar = pActive->bars[m_selectedBarIndex];
+    if (m_selectedChordIndex < 0 || m_selectedChordIndex >= static_cast<int>(bar.chords.size())) return nullptr;
+    return &bar.chords[m_selectedChordIndex];
+}
+
+// 選択中コードの長さを変える（右端をドラッグしたときと同じ処理）
+void AppWindow::SetSelectedChordLength(int ticks) {
+    Part* pActive = m_partManager.GetActivePart();
+    const ChordToken* chord = InspectorChord();
+    const int startTick = PrimaryChordStartTick();
+    if (!pActive || !chord || startTick < 0 || ticks <= 0) return;
+    const int current = chord->durationTicks > 0 ? chord->durationTicks : chord->durationBeats * TICKS_PER_BEAT;
+    if (current == ticks) return;
+
+    std::vector<Bar> base = pActive->bars;
+    TimelineEdit::EnsureBarsCoverTick(base, startTick + ticks, pActive->timeNumerator, pActive->timeDenominator);
+    auto res = TimelineEdit::ResizeChordSpan(base, startTick, startTick, startTick + ticks, std::min(ticks, TICKS_PER_BEAT / 4));
+    if (res.selectedBar < 0) return;
+
+    PushUndo();
+    pActive->bars = std::move(res.bars);
+    m_selectedBarIndex = res.selectedBar;
+    m_selectedChordIndex = res.selectedChord;
+    m_selAnchorTick = PrimaryChordStartTick();
+    EnsureVisible(m_selectedBarIndex);
+    SyncTimelineToText();
+    InvalidateRect(m_hwnd, nullptr, FALSE);
+}
+
+// 右クリックと右の欄で共用するオンベースの一覧
+HMENU AppWindow::CreateBassMenu(const ChordToken& chord) const {
+    HMENU hBassSub = CreatePopupMenu();
+    AppendMenuW(hBassSub, chord.bassName.empty() ? (MF_STRING | MF_CHECKED) : MF_STRING, IDM_CTX_CARD_BASS_NONE, TR(L"オンベース解除 (通常コード)", L"Clear Slash Bass (Normal)"));
+    AppendMenuW(hBassSub, MF_STRING, IDM_CTX_CARD_BASS_3RD, TR(L"第3音ベース (1st Inv / On 3rd)", L"Bass on 3rd (1st Inv)"));
+    AppendMenuW(hBassSub, MF_STRING, IDM_CTX_CARD_BASS_5TH, TR(L"第5音ベース (2nd Inv / On 5th)", L"Bass on 5th (2nd Inv)"));
+    AppendMenuW(hBassSub, MF_STRING, IDM_CTX_CARD_BASS_7TH, TR(L"第7音ベース (3rd Inv / On 7th)", L"Bass on 7th (3rd Inv)"));
+    AppendMenuW(hBassSub, MF_SEPARATOR, 0, nullptr);
+    const char* noteNames[12] = { "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B" };
+    for (int ni = 0; ni < 12; ++ni) {
+        std::wstring lbl = L"/" + ToWString(noteNames[ni]);
+        bool isCur = (!chord.bassName.empty() && static_cast<int>(chord.bassPitch) == ni);
+        AppendMenuW(hBassSub, isCur ? (MF_STRING | MF_CHECKED) : MF_STRING, IDM_CTX_CARD_BASS_BASE + ni, lbl.c_str());
+    }
+
+    return hBassSub;
+}
+
+void AppWindow::HandleInspectorClick(float x, float y) {
+    const InspectorLayout L = ComputeInspector(m_width - m_rightPaneWidth, m_toolbarHeight, m_rightPaneWidth);
+    if (PtInRectF(L.close, x, y)) {
+        m_showRightPane = false;
+        InvalidateRect(m_hwnd, nullptr, FALSE);
+        return;
+    }
+    const ChordToken* chord = InspectorChord();
+    if (!chord) return;
+    const bool sounding = !chord->isRest;
+    const bool pitched = sounding && chord->rootPitch != PitchClass::Unknown;
+
+    // 削除と複製は Del / Ctrl+D と同じく、複数選択中は選択全体が対象
+    if (PtInRectF(L.remove, x, y)) { DeleteSelection(); return; }
+    if (!sounding) return;
+    if (PtInRectF(L.duplicate, x, y)) { DuplicateSelection(); return; }
+
+    // 以下は欄に表示している1枚だけを変える（右クリックと同じ）
+    auto below = [&](const D2D1_RECT_F& rc) { return ClientDipToScreen(rc.left, rc.bottom); };
+    if (PtInRectF(L.split, x, y)) {
+        m_multiSelTicks.clear();
+        SplitSelectedChord();
+        return;
+    }
+    if (PtInRectF(L.autoInv, x, y)) {
+        AutoInvertSelection();
+        return;
+    }
+    for (int n = 0; n < 4; ++n) {
+        if (PtInRectF(L.inv[n], x, y)) {
+            m_multiSelTicks.clear();
+            SendMessageW(m_hwnd, WM_COMMAND, static_cast<WPARAM>(IDM_CTX_CARD_INV0 + n), 0);
             return;
         }
-        if (PtInRectF(D2D1::RectF(m_width - pad - 88.0f, mainY + 5.0f, m_width - pad - 58.0f, mainY + 25.0f), x, y)) {
-            m_diatonicChordTypeTab = 1;
-            InvalidateRect(m_hwnd, nullptr, FALSE);
-            return;
+    }
+    if (pitched && (PtInRectF(L.octDown, x, y) || PtInRectF(L.octVal, x, y) || PtInRectF(L.octUp, x, y))) {
+        m_multiSelTicks.clear();
+        if (PtInRectF(L.octDown, x, y)) ShiftSelectedChordOctave(-1);
+        else if (PtInRectF(L.octUp, x, y)) ShiftSelectedChordOctave(1);
+        else if (chord->octaveOffset != 0) ResetSelectedChordOctave();
+        return;
+    }
+    if (PtInRectF(L.len, x, y)) {
+        const int lengths[] = { TICKS_PER_BEAT / 4, TICKS_PER_BEAT / 2, TICKS_PER_BEAT, TICKS_PER_BEAT * 2, TICKS_PER_BEAT * 3, TICKS_PER_BEAT * 4, TICKS_PER_BEAT * 8 };
+        const wchar_t* names[] = { TR(L"1/4拍", L"1/4 beat"), TR(L"1/2拍", L"1/2 beat"), TR(L"1拍", L"1 beat"), TR(L"2拍", L"2 beats"), TR(L"3拍", L"3 beats"), TR(L"4拍", L"4 beats"), TR(L"8拍", L"8 beats") };
+        const int current = chord->durationTicks > 0 ? chord->durationTicks : chord->durationBeats * TICKS_PER_BEAT;
+        HMENU hMenu = CreatePopupMenu();
+        for (int n = 0; n < 7; ++n) {
+            AppendMenuW(hMenu, lengths[n] == current ? (MF_STRING | MF_CHECKED) : MF_STRING, static_cast<UINT_PTR>(n) + 1, names[n]);
         }
-        if (PtInRectF(D2D1::RectF(m_width - pad - 52.0f, mainY + 5.0f, m_width - pad, mainY + 25.0f), x, y)) {
-            m_showRightPane = false;
-            InvalidateRect(m_hwnd, nullptr, FALSE);
-            return;
+        PreparePopupMenu(hMenu);
+        const POINT pt = below(L.len);
+        const int picked = static_cast<int>(TrackPopupMenu(hMenu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD, pt.x, pt.y, 0, m_hwnd, nullptr));
+        DestroyMenu(hMenu);
+        if (picked >= 1 && picked <= 7) {
+            m_multiSelTicks.clear();
+            SetSelectedChordLength(lengths[picked - 1]);
         }
+        return;
+    }
+    if (pitched && PtInRectF(L.bass, x, y)) {
+        m_multiSelTicks.clear();
+        HMENU hMenu = CreateBassMenu(*chord);
+        PreparePopupMenu(hMenu);
+        const POINT pt = below(L.bass);
+        TrackPopupMenu(hMenu, TPM_LEFTALIGN | TPM_TOPALIGN, pt.x, pt.y, 0, m_hwnd, nullptr);
+        DestroyMenu(hMenu);
+    }
+}
 
-        float curY = mainY + 6.0f + 22.0f;
+void AppWindow::HandleRightPaneClick(float x, float y) {
+    const float mainY = m_toolbarHeight;
+    const float left = m_width - m_rightPaneWidth;
+    if (y < ComputeInspector(left, mainY, m_rightPaneWidth).bottom) {
+        HandleInspectorClick(x, y);
+        return;
+    }
 
-        if (PtInRectF(D2D1::RectF(m_width - rightW + pad, curY, m_width - pad, curY + 21.0f), x, y)) {
-            m_accSuggestionsOpen = !m_accSuggestionsOpen;
-            InvalidateRect(m_hwnd, nullptr, FALSE);
-            return;
-        }
-        curY += 24.0f;
+    const RightTabsLayout tabs = ComputeRightTabs(left, mainY, m_rightPaneWidth);
+    if (PtInRectF(tabs.ideas, x, y) || PtInRectF(tabs.sound, x, y)) {
+        m_rightTab = PtInRectF(tabs.sound, x, y) ? 1 : 0;
+        InvalidateRect(m_hwnd, nullptr, FALSE);
+        return;
+    }
 
-        if (m_accSuggestionsOpen) {
-            auto suggestions = BuildSuggestionList(use7th);
-            float sCardW = (innerW - 3.0f * 4.0f) / 4.0f;
-            float sCardH = 38.0f;
-
-            for (size_t i = 0; i < std::min<size_t>(suggestions.size(), 4); ++i) {
-                float cx = m_width - rightW + pad + i * (sCardW + 4.0f);
-                if (PtInRectF(D2D1::RectF(cx, curY, cx + sCardW, curY + sCardH), x, y)) {
-                    ChordToken c = suggestions[i];
-                    c.durationTicks = m_inputGridTicks;
-                    c.durationBeats = std::max(1, (m_inputGridTicks + TICKS_PER_BEAT / 2) / TICKS_PER_BEAT);
-                    AuditionChord(c);
-                    m_dragMode = DragMode::PaletteCardDrag;
-                    m_dragPaletteChord = c;
-                    m_dragStartX = x;
-                    m_dragStartY = y;
-                    m_dragCurrentX = x;
-                    m_dragCurrentY = y;
-                    m_isPaletteDragging = false;
-                    SetCapture(m_hwnd);
-                    return;
-                }
+    if (m_rightTab == 1) {
+        const SoundPanelLayout S = ComputeSoundPanel(left, m_rightPaneWidth, tabs.contentTop);
+        void (AppWindow::*const menus[5])(float, float) = {
+            &AppWindow::ShowPresetMenu, &AppWindow::ShowVoicingMenu, &AppWindow::ShowBassMenu,
+            &AppWindow::ShowInputGridMenu, &AppWindow::ShowGridMenu
+        };
+        for (int n = 0; n < 5; ++n) {
+            if (PtInRectF(S.label[n], x, y) || PtInRectF(S.value[n], x, y)) {
+                const POINT pt = ClientDipToScreen(S.value[n].left, S.value[n].bottom);
+                (this->*menus[n])(static_cast<float>(pt.x), static_cast<float>(pt.y));
+                return;
             }
-            curY += sCardH + 7.0f;
         }
+        return;
+    }
 
-        if (PtInRectF(D2D1::RectF(m_width - rightW + pad, curY, m_width - pad, curY + 21.0f), x, y)) {
-            m_accBorrowOpen = !m_accBorrowOpen;
+    const bool use7th = MusicEngine::IsSeventhDiatonicTab(m_diatonicChordTypeTab);
+    if (PtInRectF(tabs.triad, x, y)) {
+        // 7th系のときだけ3和音へ戻す（sus4 等の非7thバリエーションは維持する）
+        if (use7th) m_diatonicChordTypeTab = 0;
+        InvalidateRect(m_hwnd, nullptr, FALSE);
+        return;
+    }
+    if (PtInRectF(tabs.seventh, x, y)) {
+        m_diatonicChordTypeTab = 1;
+        InvalidateRect(m_hwnd, nullptr, FALSE);
+        return;
+    }
+    if (y < tabs.contentTop || y >= m_height - 4.0f) return;
+
+    const bool open[4] = { m_accSuggestionsOpen, m_accBorrowOpen, m_accSecondaryOpen, m_accTemplatesOpen };
+    const IdeaLayout L = ComputeScrolledIdeas(left, m_rightPaneWidth, tabs.contentTop, m_height - 4.0f, open, m_ideaScroll);
+    bool* const sections[4] = { &m_accSuggestionsOpen, &m_accBorrowOpen, &m_accSecondaryOpen, &m_accTemplatesOpen };
+    for (int n = 0; n < 4; ++n) {
+        if (PtInRectF(L.head[n], x, y)) {
+            *sections[n] = !*sections[n];
             InvalidateRect(m_hwnd, nullptr, FALSE);
             return;
         }
-        curY += 24.0f;
+    }
 
-        if (m_accBorrowOpen) {
-            auto borrowChords = BuildBorrowedList(use7th);
-            float bCardW = (innerW - 2.0f * 4.0f) / 3.0f;
-            float bCardH = 38.0f;
-
-            for (size_t i = 0; i < std::min<size_t>(borrowChords.size(), 6); ++i) {
-                float cx = m_width - rightW + pad + (i % 3) * (bCardW + 4.0f);
-                float cy = curY + (i / 3) * (bCardH + 4.0f);
-                if (PtInRectF(D2D1::RectF(cx, cy, cx + bCardW, cy + bCardH), x, y)) {
-                    ChordToken c = borrowChords[i];
-                    c.durationTicks = m_inputGridTicks;
-                    c.durationBeats = std::max(1, (m_inputGridTicks + TICKS_PER_BEAT / 2) / TICKS_PER_BEAT);
-                    AuditionChord(c);
-                    m_dragMode = DragMode::PaletteCardDrag;
-                    m_dragPaletteChord = c;
-                    m_dragStartX = x;
-                    m_dragStartY = y;
-                    m_dragCurrentX = x;
-                    m_dragCurrentY = y;
-                    m_isPaletteDragging = false;
-                    SetCapture(m_hwnd);
-                    return;
-                }
-            }
-            curY += (bCardH * 2.0f + 4.0f) + 7.0f;
+    // カードは試聴し、そのままドラッグできる
+    auto startDrag = [&](const std::vector<ChordToken>& chords, const D2D1_RECT_F* cells, size_t count) -> bool {
+        for (size_t i = 0; i < std::min(chords.size(), count); ++i) {
+            if (!PtInRectF(cells[i], x, y)) continue;
+            ChordToken c = chords[i];
+            c.durationTicks = m_inputGridTicks;
+            c.durationBeats = std::max(1, (m_inputGridTicks + TICKS_PER_BEAT / 2) / TICKS_PER_BEAT);
+            AuditionChord(c);
+            m_dragMode = DragMode::PaletteCardDrag;
+            m_dragPaletteChord = c;
+            m_dragStartX = x;
+            m_dragStartY = y;
+            m_dragCurrentX = x;
+            m_dragCurrentY = y;
+            m_isPaletteDragging = false;
+            SetCapture(m_hwnd);
+            return true;
         }
+        return false;
+    };
+    if (m_accSuggestionsOpen && startDrag(BuildSuggestionList(use7th), L.suggestion, 4)) return;
+    if (m_accBorrowOpen && startDrag(BuildBorrowedList(use7th), L.borrowed, 6)) return;
+    if (m_accSecondaryOpen && startDrag(BuildSecondaryList(), L.secondary, 5)) return;
 
-        if (PtInRectF(D2D1::RectF(m_width - rightW + pad, curY, m_width - pad, curY + 21.0f), x, y)) {
-            m_accSecondaryOpen = !m_accSecondaryOpen;
-            InvalidateRect(m_hwnd, nullptr, FALSE);
+    if (!m_accTemplatesOpen) return;
+    const auto& templates = MusicEngine::GetAllGenreTemplates();
+    for (size_t i = 0; i < std::min<size_t>(templates.size(), 6); ++i) {
+        const D2D1_RECT_F tplRc = L.templates[i];
+        if (!PtInRectF(tplRc, x, y)) continue;
+        // 「挿入」以外の行クリックは試聴だけで、タイムラインは変えない
+        if (!PtInRectF(TemplateInsertRect(tplRc), x, y)) {
+            AuditionTemplate(templates[i]);
             return;
         }
-        curY += 24.0f;
-
-        if (m_accSecondaryOpen) {
-            auto secChords = BuildSecondaryList();
-            float scCardW = (innerW - 2.0f * 4.0f) / 3.0f;
-            float scCardH = 38.0f;
-
-            for (size_t i = 0; i < std::min<size_t>(secChords.size(), 5); ++i) {
-                float cx = m_width - rightW + pad + (i % 3) * (scCardW + 4.0f);
-                float cy = curY + (i / 3) * (scCardH + 4.0f);
-                if (PtInRectF(D2D1::RectF(cx, cy, cx + scCardW, cy + scCardH), x, y)) {
-                    ChordToken c = secChords[i];
-                    c.durationTicks = m_inputGridTicks;
-                    c.durationBeats = std::max(1, (m_inputGridTicks + TICKS_PER_BEAT / 2) / TICKS_PER_BEAT);
-                    AuditionChord(c);
-                    m_dragMode = DragMode::PaletteCardDrag;
-                    m_dragPaletteChord = c;
-                    m_dragStartX = x;
-                    m_dragStartY = y;
-                    m_dragCurrentX = x;
-                    m_dragCurrentY = y;
-                    m_isPaletteDragging = false;
-                    SetCapture(m_hwnd);
-                    return;
-                }
-            }
-            curY += (scCardH * 2.0f + 4.0f) + 7.0f;
-        }
-
-        if (PtInRectF(D2D1::RectF(m_width - rightW + pad, curY, m_width - pad, curY + 21.0f), x, y)) {
-            m_accTemplatesOpen = !m_accTemplatesOpen;
+        Part* pActive = m_partManager.GetActivePart();
+        if (pActive) {
+            PushUndo();
+            m_isMergedView = false;
+            ApplyTemplateProgression(templates[i].progression);
+            SyncTimelineToText();
             InvalidateRect(m_hwnd, nullptr, FALSE);
-            return;
         }
-        curY += 24.0f;
-
-        if (m_accTemplatesOpen) {
-            const auto& templates = MusicEngine::GetAllGenreTemplates();
-            float tplH = 22.0f;
-
-            for (size_t i = 0; i < std::min<size_t>(templates.size(), 6); ++i) {
-                if (PtInRectF(D2D1::RectF(m_width - rightW + pad, curY, m_width - pad, curY + tplH), x, y)) {
-                    Part* pActive = m_partManager.GetActivePart();
-                    if (pActive) {
-                        PushUndo();
-                        m_isMergedView = false;
-                        ApplyTemplateProgression(templates[i].progression);
-                        SyncTimelineToText();
-                        InvalidateRect(m_hwnd, nullptr, FALSE);
-                    }
-                    return;
-                }
-                curY += tplH + 3.0f;
-            }
-        }
+        return;
     }
 }
 
@@ -789,7 +848,7 @@ bool AppWindow::HitTestPaletteCard(float x, float y, ChordToken& outChord) {
 
     // 左ペイン: ダイアトニックコード
     if (x >= 0.0f && x <= m_leftPaneWidth && y > mainY && y < m_height - 22.0f) {
-        const LeftPaneLayout L = ComputeLeftPaneLayout(mainY, m_leftPaneWidth);
+        const LeftPaneLayout L = ComputeLeftPaneLayout(mainY, m_leftPaneWidth, m_accCustomBuilderOpen, m_height);
         auto diatonicChords = MusicEngine::GetDiatonicChordsByTab(keyRoot, mode, m_diatonicChordTypeTab);
 
         for (size_t i = 0; i < 8; ++i) {
@@ -812,67 +871,27 @@ bool AppWindow::HitTestPaletteCard(float x, float y, ChordToken& outChord) {
         return false;
     }
 
-    // 右ペイン: SUGGESTIONS / 借用和音 / セカンダリードミナント
-    float rightW = m_showRightPane ? m_rightPaneWidth : 0.0f;
-    if (m_showRightPane && x >= m_width - rightW) {
-        float curY = mainY + 6.0f + 22.0f + 24.0f;
-        float pad = 12.0f;
-        float innerW = rightW - pad * 2.0f;
-        bool use7th = MusicEngine::IsSeventhDiatonicTab(m_diatonicChordTypeTab);
-
-        if (m_accSuggestionsOpen) {
-            auto suggestions = BuildSuggestionList(use7th);
-            float sCardW = (innerW - 3.0f * 4.0f) / 4.0f;
-            float sCardH = 38.0f;
-
-            for (size_t i = 0; i < std::min<size_t>(suggestions.size(), 4); ++i) {
-                float cx = m_width - rightW + pad + i * (sCardW + 4.0f);
-                if (PtInRectF(D2D1::RectF(cx, curY, cx + sCardW, curY + sCardH), x, y)) {
-                    outChord = suggestions[i];
-                    outChord.durationTicks = m_inputGridTicks;
-                    outChord.durationBeats = std::max(1, (m_inputGridTicks + TICKS_PER_BEAT / 2) / TICKS_PER_BEAT);
-                    return true;
-                }
+    // 右ペイン: 次の候補 / 借用コード / 繋ぎコード
+    if (m_showRightPane && m_rightTab == 0 && x >= m_width - m_rightPaneWidth) {
+        const float left = m_width - m_rightPaneWidth;
+        const float contentTop = ComputeRightTabs(left, mainY, m_rightPaneWidth).contentTop;
+        if (y < contentTop || y >= m_height - 4.0f) return false;
+        const bool open[4] = { m_accSuggestionsOpen, m_accBorrowOpen, m_accSecondaryOpen, m_accTemplatesOpen };
+        const IdeaLayout L = ComputeScrolledIdeas(left, m_rightPaneWidth, contentTop, m_height - 4.0f, open, m_ideaScroll);
+        const bool use7th = MusicEngine::IsSeventhDiatonicTab(m_diatonicChordTypeTab);
+        auto pick = [&](const std::vector<ChordToken>& chords, const D2D1_RECT_F* cells, size_t count) -> bool {
+            for (size_t i = 0; i < std::min(chords.size(), count); ++i) {
+                if (!PtInRectF(cells[i], x, y)) continue;
+                outChord = chords[i];
+                outChord.durationTicks = m_inputGridTicks;
+                outChord.durationBeats = std::max(1, (m_inputGridTicks + TICKS_PER_BEAT / 2) / TICKS_PER_BEAT);
+                return true;
             }
-            curY += sCardH + 7.0f;
-        }
-
-        curY += 24.0f;
-        if (m_accBorrowOpen) {
-            auto borrowChords = BuildBorrowedList(use7th);
-            float bCardW = (innerW - 2.0f * 4.0f) / 3.0f;
-            float bCardH = 38.0f;
-
-            for (size_t i = 0; i < std::min<size_t>(borrowChords.size(), 6); ++i) {
-                float cx = m_width - rightW + pad + (i % 3) * (bCardW + 4.0f);
-                float cy = curY + (i / 3) * (bCardH + 4.0f);
-                if (PtInRectF(D2D1::RectF(cx, cy, cx + bCardW, cy + bCardH), x, y)) {
-                    outChord = borrowChords[i];
-                    outChord.durationTicks = m_inputGridTicks;
-                    outChord.durationBeats = std::max(1, (m_inputGridTicks + TICKS_PER_BEAT / 2) / TICKS_PER_BEAT);
-                    return true;
-                }
-            }
-            curY += (bCardH * 2.0f + 4.0f) + 7.0f;
-        }
-
-        curY += 24.0f;
-        if (m_accSecondaryOpen) {
-            auto secChords = BuildSecondaryList();
-            float scCardW = (innerW - 2.0f * 4.0f) / 3.0f;
-            float scCardH = 38.0f;
-
-            for (size_t i = 0; i < std::min<size_t>(secChords.size(), 5); ++i) {
-                float cx = m_width - rightW + pad + (i % 3) * (scCardW + 4.0f);
-                float cy = curY + (i / 3) * (scCardH + 4.0f);
-                if (PtInRectF(D2D1::RectF(cx, cy, cx + scCardW, cy + scCardH), x, y)) {
-                    outChord = secChords[i];
-                    outChord.durationTicks = m_inputGridTicks;
-                    outChord.durationBeats = std::max(1, (m_inputGridTicks + TICKS_PER_BEAT / 2) / TICKS_PER_BEAT);
-                    return true;
-                }
-            }
-        }
+            return false;
+        };
+        if (m_accSuggestionsOpen && pick(BuildSuggestionList(use7th), L.suggestion, 4)) return true;
+        if (m_accBorrowOpen && pick(BuildBorrowedList(use7th), L.borrowed, 6)) return true;
+        if (m_accSecondaryOpen && pick(BuildSecondaryList(), L.secondary, 5)) return true;
     }
     return false;
 }
@@ -908,13 +927,8 @@ void AppWindow::OnLButtonDblClk(float x, float y) {
     float centerW = m_width - rightW - centerX;
     if (x >= centerX && x <= centerX + centerW && y >= mainY && y <= mainY + m_partTabHeight) {
         const auto& parts = m_partManager.GetParts();
-        float rightReserve = m_showRightPane ? 8.0f : 114.0f;
-        float availTotalW = std::max(200.0f, centerW - 8.0f - rightReserve);
-        size_t totalTabs = parts.empty() ? 1 : parts.size();
-        bool compactAdd = (availTotalW < totalTabs * 86.0f + 68.0f);
-        float addBtnW = compactAdd ? 32.0f : 66.0f;
-        float availTabsW = std::max(120.0f, availTotalW - addBtnW - 6.0f);
-        float pTabW = std::clamp((availTabsW - static_cast<float>(totalTabs) * 3.0f) / static_cast<float>(totalTabs), 32.0f, 120.0f);
+        const PartTabLayout layout = ComputePartTabLayout(centerX, centerW, mainY, m_partTabHeight, parts.size(), m_showRightPane);
+        const float pTabW = layout.tabW;
 
         float curX = centerX + 8.0f;
         float tabH = m_partTabHeight - 3.0f;
@@ -930,7 +944,7 @@ void AppWindow::OnLButtonDblClk(float x, float y) {
 
     // ルーラーのダブルクリックで、その小節のマーカー編集モーダルを開く
     {
-        float rulerTop = mainY + m_partTabHeight;
+        float rulerTop = mainY + m_partTabHeight + kPartBandHeight;
         if (x >= centerX && x <= centerX + centerW && y >= rulerTop && y < rulerTop + m_rulerHeight) {
             int tick = HitTestRulerTick(x);
             if (tick >= 0) {
@@ -963,17 +977,6 @@ void AppWindow::UpdateToolbarTip(float x, float y) {
     if (m_activeModal == ModalType::None && m_dragMode == DragMode::None && y > m_toolbarHeight) {
         tip = BuildHoverTip(x, y);
     }
-    if (m_activeModal == ModalType::None && m_dragMode == DragMode::None && y >= 0.0f && y <= m_toolbarHeight) {
-        const ToolbarLayout L = ComputeToolbarLayout(m_width);
-        if (PtInRectF(L.fileNew, x, y)) tip = TR(L"新規作成 (Ctrl+N)", L"New (Ctrl+N)");
-        else if (PtInRectF(L.fileOpen, x, y)) tip = TR(L"開く (Ctrl+O)", L"Open (Ctrl+O)");
-        else if (PtInRectF(L.fileSave, x, y)) tip = TR(L"保存 (Ctrl+S)", L"Save (Ctrl+S)");
-        else if (PtInRectF(L.stop, x, y)) tip = TR(L"停止 (Esc)", L"Stop (Esc)");
-        else if (PtInRectF(L.play, x, y)) tip = m_isPlaying ? TR(L"一時停止 (Space)", L"Pause (Space)") : TR(L"再生 (Space)", L"Play (Space)");
-        else if (PtInRectF(L.loop, x, y)) tip = TR(L"ループ (L)", L"Loop (L)");
-        else if (PtInRectF(L.settings, x, y)) tip = TR(L"設定", L"Settings");
-        else if (PtInRectF(L.link, x, y)) tip = TR(L"BPM・キー一括適用 (Ctrl:反転)", L"Batch BPM/key (Ctrl: invert)");
-    }
     if (tip != m_tipText) {
         m_tipText = std::move(tip);
         InvalidateRect(m_hwnd, nullptr, FALSE);
@@ -983,10 +986,18 @@ void AppWindow::UpdateToolbarTip(float x, float y) {
 void AppWindow::OnMouseMove(float x, float y) {
     UpdateToolbarTip(x, y);
 
+    // カードの × はホバー中だけ描くため、カードの段を動く間は描き直す
+    const bool moved = (x != m_hoverX || y != m_hoverY);
+    m_hoverX = x;
+    m_hoverY = y;
+    if (moved && m_activeModal == ModalType::None && y > m_toolbarHeight + m_partTabHeight + kPartBandHeight + m_rulerHeight) {
+        InvalidateRect(m_hwnd, nullptr, FALSE);
+    }
+
     // 分割バーのドラッグ: カード領域の高さをマウス位置に追従させる
     if (m_dragMode == DragMode::SplitDrag) {
         SetCursor(LoadCursor(nullptr, IDC_SIZENS));
-        const float cardTop = m_toolbarHeight + m_partTabHeight + m_rulerHeight;
+        const float cardTop = m_toolbarHeight + m_partTabHeight + kPartBandHeight + m_rulerHeight;
         m_cardSplitRatio = CardSplitRatioFromHeight(y - cardTop, TimelineAvailHeight());
         InvalidateRect(m_hwnd, nullptr, FALSE);
         return;
@@ -1047,7 +1058,11 @@ void AppWindow::OnMouseMove(float x, float y) {
             int deltaTicks = static_cast<int>(std::lround(dx / pxPerTick / static_cast<float>(snapTicks))) * snapTicks;
 
             // 開始位置を固定したまま右端を動かす。小節線を越えると次小節の先頭を切り詰める。
-            auto res = TimelineEdit::ResizeChordSpan(m_dragBaseBars, m_dragChordStartGlobal,
+            // 曲末より先へ伸ばす分は、ドラッグ開始時の状態へ休符小節を足してから反映する（戻せば消える）。
+            std::vector<Bar> base = m_dragBaseBars;
+            TimelineEdit::EnsureBarsCoverTick(base, m_dragChordEndGlobal + deltaTicks,
+                                              pActive->timeNumerator, pActive->timeDenominator);
+            auto res = TimelineEdit::ResizeChordSpan(base, m_dragChordStartGlobal,
                                                      m_dragChordStartGlobal,
                                                      m_dragChordEndGlobal + deltaTicks,
                                                      snapTicks);
@@ -1142,7 +1157,7 @@ void AppWindow::OnMouseMove(float x, float y) {
     // カード端ホバー時のリサイズカーソル表示
     if (m_activeModal == ModalType::None && !m_isMergedView) {
         float mainY = m_toolbarHeight;
-        float cardY = mainY + m_partTabHeight + m_rulerHeight + 5.0f;
+        float cardY = mainY + m_partTabHeight + kPartBandHeight + m_rulerHeight + 5.0f;
         float cardH = m_cardTrackHeight - 10.0f;
         float rightW = m_showRightPane ? m_rightPaneWidth : 0.0f;
         float centerX = m_leftPaneWidth;
@@ -1268,13 +1283,8 @@ void AppWindow::OnRButtonUp(float x, float y) {
     // パートタブ右クリックメニュー
     if (x >= centerX && x <= centerX + centerW && y >= mainY && y <= mainY + m_partTabHeight) {
         const auto& parts = m_partManager.GetParts();
-        float rightReserve = m_showRightPane ? 8.0f : 114.0f;
-        float availTotalW = std::max(200.0f, centerW - 8.0f - rightReserve);
-        size_t totalTabs = parts.empty() ? 1 : parts.size();
-        bool compactAdd = (availTotalW < totalTabs * 86.0f + 68.0f);
-        float addBtnW = compactAdd ? 32.0f : 66.0f;
-        float availTabsW = std::max(120.0f, availTotalW - addBtnW - 6.0f);
-        float pTabW = std::clamp((availTabsW - static_cast<float>(totalTabs) * 3.0f) / static_cast<float>(totalTabs), 32.0f, 120.0f);
+        const PartTabLayout layout = ComputePartTabLayout(centerX, centerW, mainY, m_partTabHeight, parts.size(), m_showRightPane);
+        const float pTabW = layout.tabW;
 
         float curX = centerX + 8.0f;
         float tabH = m_partTabHeight - 3.0f;
@@ -1290,8 +1300,8 @@ void AppWindow::OnRButtonUp(float x, float y) {
                 AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
                 AppendMenuW(hMenu, (i > 0) ? MF_STRING : (MF_STRING | MF_GRAYED), IDM_CTX_PART_LEFT, TR(L"左へ移動", L"Move Left"));
                 AppendMenuW(hMenu, (i + 1 < parts.size()) ? MF_STRING : (MF_STRING | MF_GRAYED), IDM_CTX_PART_RIGHT, TR(L"右へ移動", L"Move Right"));
-                POINT pt = { static_cast<LONG>(x), static_cast<LONG>(y) };
-                ClientToScreen(m_hwnd, &pt);
+                const POINT pt = ClientDipToScreen(x, y);
+                PreparePopupMenu(hMenu);
                 TrackPopupMenu(hMenu, TPM_LEFTALIGN | TPM_TOPALIGN, pt.x, pt.y, 0, m_hwnd, nullptr);
                 DestroyMenu(hMenu);
                 return;
@@ -1303,7 +1313,7 @@ void AppWindow::OnRButtonUp(float x, float y) {
 
     // ルーラー右クリックメニュー（小節マーカーの追加・編集・削除）
     {
-        float rulerTop = mainY + m_partTabHeight;
+        float rulerTop = mainY + m_partTabHeight + kPartBandHeight;
         if (x >= centerX && x <= centerX + centerW && y >= rulerTop && y < rulerTop + m_rulerHeight) {
             int tick = HitTestRulerTick(x);
             Part* pRulerPart = m_partManager.GetActivePart();
@@ -1317,8 +1327,8 @@ void AppWindow::OnRButtonUp(float x, float y) {
                     atStart ? TR(L"パート名（先頭マーカー）を変更...", L"Rename Part (first marker)...")
                             : (hit >= 0 ? TR(L"マーカーを編集...", L"Edit Marker...") : TR(L"ここにマーカーを追加...", L"Add Marker Here...")));
                 AppendMenuW(hMenu, (hit >= 0) ? MF_STRING : (MF_STRING | MF_GRAYED), IDM_CTX_MARKER_DEL, TR(L"マーカーを削除", L"Remove Marker"));
-                POINT pt = { static_cast<LONG>(x), static_cast<LONG>(y) };
-                ClientToScreen(m_hwnd, &pt);
+                const POINT pt = ClientDipToScreen(x, y);
+                PreparePopupMenu(hMenu);
                 TrackPopupMenu(hMenu, TPM_LEFTALIGN | TPM_TOPALIGN, pt.x, pt.y, 0, m_hwnd, nullptr);
                 DestroyMenu(hMenu);
                 return;
@@ -1327,7 +1337,7 @@ void AppWindow::OnRButtonUp(float x, float y) {
     }
 
     // コードカード右クリックメニュー
-    float cardY = mainY + m_partTabHeight + m_rulerHeight + 5.0f;
+    float cardY = mainY + m_partTabHeight + kPartBandHeight + m_rulerHeight + 5.0f;
     float cardH = m_cardTrackHeight - 10.0f;
     if (!m_isMergedView && x >= centerX && x <= centerX + centerW && y >= cardY && y <= cardY + cardH) {
         Part* pActive = m_partManager.GetActivePart();
@@ -1366,22 +1376,11 @@ void AppWindow::OnRButtonUp(float x, float y) {
                         AppendMenuW(hOctSub, (chord.octaveOffset > -3) ? MF_STRING : (MF_STRING | MF_GRAYED), IDM_CTX_CARD_OCT_DOWN, TR(L"1オクターブ下へ (Ctrl+↓)", L"Octave Down (Ctrl+Down)"));
                         AppendMenuW(hOctSub, (chord.octaveOffset != 0) ? MF_STRING : (MF_STRING | MF_GRAYED), IDM_CTX_CARD_OCT_RESET, TR(L"オクターブをリセット", L"Reset Octave"));
                         AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hOctSub), TR(L"オクターブ変更", L"Change Octave"));
-                        HMENU hBassSub = CreatePopupMenu();
-                        AppendMenuW(hBassSub, chord.bassName.empty() ? (MF_STRING | MF_CHECKED) : MF_STRING, IDM_CTX_CARD_BASS_NONE, TR(L"オンベース解除 (通常コード)", L"Clear Slash Bass (Normal)"));
-                        AppendMenuW(hBassSub, MF_STRING, IDM_CTX_CARD_BASS_3RD, TR(L"第3音ベース (1st Inv / On 3rd)", L"Bass on 3rd (1st Inv)"));
-                        AppendMenuW(hBassSub, MF_STRING, IDM_CTX_CARD_BASS_5TH, TR(L"第5音ベース (2nd Inv / On 5th)", L"Bass on 5th (2nd Inv)"));
-                        AppendMenuW(hBassSub, MF_STRING, IDM_CTX_CARD_BASS_7TH, TR(L"第7音ベース (3rd Inv / On 7th)", L"Bass on 7th (3rd Inv)"));
-                        AppendMenuW(hBassSub, MF_SEPARATOR, 0, nullptr);
-                        const char* noteNames[12] = { "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B" };
-                        for (int ni = 0; ni < 12; ++ni) {
-                            std::wstring lbl = L"/" + ToWString(noteNames[ni]);
-                            bool isCur = (!chord.bassName.empty() && static_cast<int>(chord.bassPitch) == ni);
-                            AppendMenuW(hBassSub, isCur ? (MF_STRING | MF_CHECKED) : MF_STRING, IDM_CTX_CARD_BASS_BASE + ni, lbl.c_str());
-                        }
+                        HMENU hBassSub = CreateBassMenu(chord);
                         AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hBassSub), TR(L"分数コード (オンベース指定)", L"Slash Chord (Bass Note)"));
                     }
-                    POINT pt = { static_cast<LONG>(x), static_cast<LONG>(y) };
-                    ClientToScreen(m_hwnd, &pt);
+                    const POINT pt = ClientDipToScreen(x, y);
+                    PreparePopupMenu(hMenu);
                     TrackPopupMenu(hMenu, TPM_LEFTALIGN | TPM_TOPALIGN, pt.x, pt.y, 0, m_hwnd, nullptr);
                     DestroyMenu(hMenu);
                     return;
@@ -1422,6 +1421,19 @@ void AppWindow::OnMouseWheel(short delta, float x, float y) {
         return;
     }
 
+    // 右ペインの提案は、収まりきらないときホイールでスクロールする
+    if (m_showRightPane && m_rightTab == 0 && x >= m_width - m_rightPaneWidth) {
+        const float left = m_width - m_rightPaneWidth;
+        const float contentTop = ComputeRightTabs(left, m_toolbarHeight, m_rightPaneWidth).contentTop;
+        if (y >= contentTop) {
+            const bool open[4] = { m_accSuggestionsOpen, m_accBorrowOpen, m_accSecondaryOpen, m_accTemplatesOpen };
+            m_ideaScroll -= (delta / 120.0f) * 42.0f;
+            ComputeScrolledIdeas(left, m_rightPaneWidth, contentTop, m_height - 4.0f, open, m_ideaScroll);
+            InvalidateRect(m_hwnd, nullptr, FALSE);
+            return;
+        }
+    }
+
     m_timelineScrollX -= (delta / 120.0f) * (m_pixelsPerBeat * 2.0f);
 
     Part* pActive = m_partManager.GetActivePart();
@@ -1438,24 +1450,6 @@ void AppWindow::OnMouseWheel(short delta, float x, float y) {
 
 void AppWindow::OnKeyDown(WPARAM key) {
     if (m_activeModal == ModalType::Dashboard) {
-        if (m_dashNameFocused) {
-            if (key == VK_RETURN) {
-                if (CreateProjectFromDashboard()) {
-                    CloseModal();
-                } else {
-                    InvalidateRect(m_hwnd, nullptr, FALSE);
-                }
-            } else if (key == VK_ESCAPE) {
-                m_dashNameFocused = false;
-                InvalidateRect(m_hwnd, nullptr, FALSE);
-            } else if (key == VK_BACK) {
-                if (!m_dashNewName.empty()) {
-                    m_dashNewName.pop_back();
-                    InvalidateRect(m_hwnd, nullptr, FALSE);
-                }
-            }
-            return;
-        }
         if (key == VK_RETURN) {
             if (m_dashboardSelectedRecentIndex >= 0 && m_dashboardSelectedRecentIndex < static_cast<int>(m_recentFiles.size())) {
                 OpenRecentFile(m_dashboardSelectedRecentIndex);
@@ -1500,13 +1494,6 @@ void AppWindow::OnKeyDown(WPARAM key) {
         }
         if (key == VK_ESCAPE) {
             CloseModal();
-            return;
-        }
-        if (key == VK_BACK) {
-            if (!m_renamePartName.empty()) {
-                m_renamePartName.pop_back();
-                InvalidateRect(m_hwnd, nullptr, FALSE);
-            }
             return;
         }
         return;
@@ -1562,44 +1549,8 @@ void AppWindow::OnKeyDown(WPARAM key) {
     else if (key == 'B' || key == 'b') SplitSelectedChord();
     else if (key == 'M' || key == 'm') {
         AddMarkerAtPlayhead();
-        // 直後に届く WM_CHAR('m') が、開いたモーダルの名前欄へ入力されないよう1回だけ捨てる
-        m_swallowMarkerChar = (m_activeModal == ModalType::RenamePart);
     }
     else if (key == VK_DELETE) DeleteSelection();
 }
 
-void AppWindow::OnChar(WCHAR ch) {
-    if (m_swallowMarkerChar) {
-        m_swallowMarkerChar = false;
-        if (ch == L'm' || ch == L'M') return;
-    }
-    if (m_activeModal == ModalType::Dashboard) {
-        if (m_dashNameFocused && ch >= 0x20 && ch != 0x7F && m_dashNewName.size() < 60) {
-            // ファイル名に使えない文字は受け付けない
-            if (std::wstring(L"\\/:*?\"<>|").find(ch) == std::wstring::npos) {
-                m_dashNewName += ch;
-                InvalidateRect(m_hwnd, nullptr, FALSE);
-            }
-        }
-        return;
-    }
-    if (m_activeModal == ModalType::RenamePart) {
-        if (ch >= 0x20 && ch != 0x7F) {
-            if (m_renamePartName.size() < 30) {
-                m_renamePartName += ch;
-                InvalidateRect(m_hwnd, nullptr, FALSE);
-            }
-        }
-        return;
-    }
-    if (m_activeModal == ModalType::Templates && m_tmplEditorOpen) {
-        if (ch >= 0x20 && ch != 0x7F) {
-            std::wstring* pField = (m_tmplEditFocusField == 0) ? &m_tmplEditName : ((m_tmplEditFocusField == 1) ? &m_tmplEditProg : &m_tmplEditDesc);
-            if (pField->size() < 120) {
-                *pField += ch;
-                InvalidateRect(m_hwnd, nullptr, FALSE);
-            }
-        }
-    }
-}
 } // namespace clp

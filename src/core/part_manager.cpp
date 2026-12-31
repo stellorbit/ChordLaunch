@@ -173,7 +173,8 @@ Part& PartManager::AddPart(std::string_view name, std::string_view key, MusicalM
     }
     p.timeNumerator = 4;
     p.timeDenominator = 4;
-    p.rawProgressionText = "| C | G | Am | F |";
+    // 新しいパートは全休符1小節で始める。小節が無いパートは読込時に既定進行が補われるため、休符を1小節持たせる
+    p.rawProgressionText = "| R - - - |";
     p.bars = ProgressionParser::Parse(p.rawProgressionText, p.keyRoot, p.mode, p.timeNumerator, p.timeDenominator);
 
     m_parts.push_back(std::move(p));
@@ -221,6 +222,17 @@ void PartManager::MovePart(int fromIndex, int toIndex) {
 void PartManager::RenumberBars(std::vector<Bar>& bars) {
     int n = 1;
     for (auto& b : bars) b.barNumber = n++;
+}
+
+int PartManager::NextPlayablePart(const std::vector<Part>& parts, int fromIndex) {
+    for (int i = std::max(0, fromIndex + 1); i < static_cast<int>(parts.size()); ++i) {
+        for (const auto& bar : parts[static_cast<size_t>(i)].bars) {
+            for (const auto& chord : bar.chords) {
+                if (!chord.isRest) return i;
+            }
+        }
+    }
+    return -1;
 }
 
 int PartManager::PartLengthTicks(const Part& part) {

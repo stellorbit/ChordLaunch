@@ -60,7 +60,7 @@ void AppWindow::OnRender() {
             float slotX = barLeftX + (static_cast<float>(snappedTick) / static_cast<float>(barTotalTicks)) * barWidth;
             float slotW = (static_cast<float>(chordTicks) / static_cast<float>(barTotalTicks)) * barWidth - 4.0f;
 
-            float cardTrackY = mainY + m_partTabHeight + m_rulerHeight + 5.0f;
+            float cardTrackY = mainY + m_partTabHeight + kPartBandHeight + m_rulerHeight + 5.0f;
             float cardTrackH = m_cardTrackHeight - 10.0f;
 
             // 1. ピアノロール上のグリッド列ハイライト
@@ -97,7 +97,7 @@ void AppWindow::OnRender() {
                 }
 
                 D2D1_RECT_F tRc = D2D1::RectF(slotCardRc.left + 6.0f, slotCardRc.top + 4.0f, slotCardRc.right - 6.0f, slotCardRc.top + cardTrackH * 0.55f);
-                DrawTextSafe(gName, m_pFontCardTitle, tRc, m_pBrushAccent);
+                DrawTextSafe(gName, m_pFontCardTitle, tRc, m_pBrushAccentText);
 
                 D2D1_RECT_F dRc = D2D1::RectF(slotCardRc.left + 6.0f, slotCardRc.top + cardTrackH * 0.52f, slotCardRc.right - 6.0f, slotCardRc.bottom - 4.0f);
                 DrawTextSafe(slotHint, m_pFontCardDegree, dRc, m_pBrushTextMuted);
@@ -110,6 +110,11 @@ void AppWindow::OnRender() {
     // 5. モーダルダイアログ
     if (m_activeModal != ModalType::None) {
         RenderModal(w, h);
+    }
+
+    // 6. VST3 スキャン中の進捗表示 (全入力を遮断している間だけ)
+    if (VstScanning()) {
+        RenderVstScanOverlay(w, h);
     }
 
     HRESULT hr = m_pRenderTarget->EndDraw();
@@ -129,27 +134,38 @@ void AppWindow::RenderToolbar(float x, float y, float width, float height) {
     // 描画とヒットテストで共通のレイアウト (x, y は 0 起点のため加算不要)
     const ToolbarLayout L = ComputeToolbarLayout(width);
 
-    // ---------------- 上段: 新規・開く・保存 / 再生系 (アイコンのみ) ＆ 各種モーダル ----------------
-    DrawButton(L.fileNew, L"", IconType::New);
-    DrawButton(L.fileOpen, L"", IconType::Open);
-    DrawButton(L.fileSave, L"", IconType::SaveProject);
+    // ボタンの説明の領域は描画のたびに作り直す（このあとの各ペインの描画でも追加する）
+    m_tipRegions.clear();
+
+    // ---------------- 上段: 新規・開く・保存 / 再生系 ＆ 各種モーダル ----------------
+    const bool wideLabels = (L.fileNew.right - L.fileNew.left) > 40.0f; // 配置側が幅を見て広げた場合だけ文字を出す
+    DrawButton(L.fileNew, wideLabels ? TR(L"新規", L"New") : L"", IconType::New);
+    DrawButton(L.fileOpen, wideLabels ? TR(L"開く", L"Open") : L"", IconType::Open);
+    DrawButton(L.fileSave, wideLabels ? TR(L"保存", L"Save") : L"", IconType::SaveProject);
+    if (m_isDirty) { // 未保存の変更がある印
+        const D2D1_ELLIPSE dot = D2D1::Ellipse(D2D1::Point2F(L.fileSave.right - 5.0f, L.fileSave.top + 5.0f), 3.5f, 3.5f);
+        m_pRenderTarget->FillEllipse(dot, m_pBrushStopText);
+    }
     DrawButton(L.play, L"", m_isPlaying ? IconType::Pause : IconType::Play, false, false, true, m_isPlaying ? Theme::AccentStop : Theme::AccentPlay);
     DrawButton(L.stop, L"", IconType::Stop, false, false, false);
-    DrawButton(L.loop, L"", IconType::Loop, false, false, m_isLooping, Theme::AccentAction);
+    // くり返しはオンのとき塗りと下線の両方で示す（色だけに頼らない）
+    DrawButton(L.loop, L"", IconType::Loop, false, false, m_isLooping, Theme::AccentPlay);
+    if (m_isLooping) {
+        m_pRenderTarget->DrawLine(D2D1::Point2F(L.loop.left + 8.0f, L.loop.bottom - 3.0f),
+                                  D2D1::Point2F(L.loop.right - 8.0f, L.loop.bottom - 3.0f), m_pBrushOnAccent, 2.0f);
+    }
 
-    // 全体マージ (新規パート生成)
-    DrawButton(L.merge, TR(L"全体マージ", L"Merge All"), IconType::None, false, false, true, Theme::AccentAction);
-
-    // Tipsエリア: 全体マージと停止ボタンの間（アイコンのみのボタンの説明）
-    if (!m_tipText.empty()) {
-        const float tipL = L.merge.right + 12.0f;
+    // Tipsエリア: ファイルの群と再生の群の間（ホバー中の説明と保存結果）
+    const std::wstring& topMessage = m_saveNotice.empty() ? m_tipText : m_saveNotice;
+    if (!topMessage.empty()) {
+        const float tipL = L.fileSave.right + 12.0f;
         const float tipR = L.stop.left - 12.0f;
         if (tipR - tipL > 40.0f) {
             D2D1_RECT_F rcTip = D2D1::RectF(tipL, L.counter.top, tipR, L.counter.bottom);
             m_pRenderTarget->FillRoundedRectangle(D2D1::RoundedRect(rcTip, 4.0f, 4.0f), m_pBrushCardBg);
             m_pRenderTarget->DrawRoundedRectangle(D2D1::RoundedRect(rcTip, 4.0f, 4.0f), m_pBrushBorderLight, 1.0f);
             // 枠からはみ出さないよう左寄せ・クリップで描画する
-            DrawTextInBox(m_tipText, m_pFontButton, rcTip, m_pBrushText, 6.0f);
+            DrawTextEllipsis(topMessage, m_pFontButton, rcTip, m_pBrushText, 6.0f);
         }
     }
 
@@ -162,35 +178,57 @@ void AppWindow::RenderToolbar(float x, float y, float width, float height) {
     int curBeat = static_cast<int>(std::fmod(m_playbackTick, static_cast<double>(TICKS_PER_BAR_4_4)) / TICKS_PER_BEAT) + 1;
     wchar_t counterBuf[32];
     swprintf_s(counterBuf, L"BAR %d : %d", curBar, curBeat);
-    DrawTextSafe(counterBuf, m_pFontCardTitle, rcCounter, m_pBrushAccent);
+    DrawTextSafe(counterBuf, m_pFontCardTitle, rcCounter, m_pBrushAccentText);
 
-    // 右側: MIDI保存, DAWへドラッグ, テンプレート集, ヘルプ, 設定
-    DrawButton(L.settings, L"", IconType::Settings);
-    DrawButton(L.help, TR(L"記法ヘルプ", L"Help"), IconType::Help);
-    DrawButton(L.templates, TR(L"テンプレート集", L"Templates"), IconType::Template);
-    DrawButton(L.dawDrag, TR(L"DAWへドラッグ", L"Drag to DAW"), IconType::DawDrag, false, false, true, Theme::AccentAction);
-    DrawButton(L.midiSave, TR(L"MIDI保存", L"Save MIDI"), IconType::SaveMidi);
+    // 右側: MIDI書き出し, DAWへドラッグ, テンプレート, ヘルプ, 設定
+    DrawButton(L.settings, wideLabels ? TR(L"設定", L"Settings") : L"", IconType::Settings);
+    DrawButton(L.help, TR(L"ヘルプ", L"Help"), IconType::Help);
+    DrawButton(L.templates, TR(L"テンプレート", L"Templates"), IconType::Template);
+    DrawButton(L.midiSave, TR(L"MIDI書き出し", L"Export MIDI"), IconType::SaveMidi);
 
-    // ---------------- 下段: ラベル ＋ 値のみのプルダウン ----------------
-    const float r2Y = L.row2Y;
-    const float r2H = L.row2H;
+    // DAWへドラッグ: 左端の6点のつまみで「押すのではなく運ぶ」ことを示す
+    DrawButton(L.dawDrag, L"", IconType::None, false, false, true, Theme::AccentAction);
+    const float gripY = (L.dawDrag.top + L.dawDrag.bottom) * 0.5f;
+    for (int col = 0; col < 2; ++col) {
+        for (int row = -1; row <= 1; ++row) {
+            const D2D1_POINT_2F center = D2D1::Point2F(L.dawDrag.left + 6.0f + 4.0f * col, gripY + 5.0f * row);
+            m_pRenderTarget->FillEllipse(D2D1::Ellipse(center, 1.4f, 1.4f), m_pBrushOnAccent);
+        }
+    }
+    DrawIcon(IconType::DawDrag, D2D1::RectF(L.dawDrag.left + 13.0f, L.dawDrag.top + 4.0f, L.dawDrag.left + 33.0f, L.dawDrag.bottom - 4.0f), m_pBrushOnAccent);
+    DrawTextSafe(TR(L"DAWへドラッグ", L"Drag to DAW"), m_pFontButton,
+                 D2D1::RectF(L.dawDrag.left + 33.0f, L.dawDrag.top, L.dawDrag.right - 2.0f, L.dawDrag.bottom), m_pBrushOnAccent);
 
-    // 下段背景の薄い区切り線
-    m_pRenderTarget->DrawLine(D2D1::Point2F(x, r2Y - 2.0f), D2D1::Point2F(x + width, r2Y - 2.0f), m_pBrushBorderLight, 0.8f);
+    AddTip(L.fileNew, TR(L"新しいプロジェクトを作る (Ctrl+N)", L"Create a new project (Ctrl+N)"));
+    AddTip(L.fileOpen, TR(L"プロジェクトを開く (Ctrl+O)", L"Open a project (Ctrl+O)"));
+    AddTip(L.fileSave, m_isDirty ? TR(L"プロジェクトを保存 (Ctrl+S) — 未保存の変更があります", L"Save the project (Ctrl+S) - unsaved changes")
+                              : TR(L"プロジェクトを保存 (Ctrl+S)", L"Save the project (Ctrl+S)"));
+    AddTip(L.stop, TR(L"停止して先頭へ (Esc)", L"Stop and rewind (Esc)"));
+    AddTip(L.play, m_isPlaying ? TR(L"一時停止 (Space)", L"Pause (Space)") : TR(L"再生 (Space)", L"Play (Space)"));
+    AddTip(L.loop, TR(L"最後まで再生したら先頭からくり返す (L)", L"Repeat from the start at the end (L)"));
+    AddTip(L.midiSave, TR(L"MIDIファイルとして保存 (Ctrl+E)", L"Save as a MIDI file (Ctrl+E)"));
+    AddTip(L.dawDrag, TR(L"押したまま DAW のトラックへ運ぶ", L"Hold and drag onto a DAW track"));
+    AddTip(L.templates, TR(L"定番の進行を一覧から選ぶ (Ctrl+T)", L"Pick a common progression (Ctrl+T)"));
+    AddTip(L.help, TR(L"書き方と操作の一覧 (Ctrl+H)", L"Notation and controls (Ctrl+H)"));
+    AddTip(L.settings, TR(L"言語やフォルダなどの設定", L"Language, folders and more"));
+    // 書き出しの群と補助の群の区切り
+    const float sepX = L.dawDrag.right + 2.0f;
+    m_pRenderTarget->DrawLine(D2D1::Point2F(sepX, L.dawDrag.top + 3.0f), D2D1::Point2F(sepX, L.dawDrag.bottom - 3.0f), m_pBrushBorder, 1.0f);
+}
 
+// パートタブ直下の帯: 表示中のパートのキー・スケール・BPM・TAP と、全パートへの反映
+void AppWindow::RenderPartBand(float x, float y, float width) {
+    const D2D1_RECT_F band = D2D1::RectF(x, y, x + width, y + kPartBandHeight);
+    m_pRenderTarget->FillRectangle(band, m_pBrushBg);
+    m_pRenderTarget->DrawLine(D2D1::Point2F(x, band.bottom), D2D1::Point2F(x + width, band.bottom), m_pBrushBorder, 1.0f);
+
+    const PartBandLayout L = ComputePartBand(x, y, width);
     Part* pActive = m_partManager.GetActivePart();
     const bool isEn = (m_settingLanguage == 1);
 
-    // ラベル描画（非クリック・淡色）
-    auto drawLabel = [&](const D2D1_RECT_F& rc, const wchar_t* text) {
-        DrawTextSafe(text, m_pFontButton, rc, m_pBrushTextMuted);
-    };
-
-    // 1. キー
-    drawLabel(L.keyLbl, TR(L"キー", L"Key"));
+    DrawTextSafe(TR(L"キー", L"Key"), m_pFontButton, L.keyLbl, m_pBrushTextMuted);
     DrawButton(L.key, ToWString(pActive ? pActive->keyRoot : "C"), IconType::None, false, false, false, D2D1_COLOR_F{0, 0, 0, 0}, true);
 
-    // 2. スケール
     const wchar_t* modeNamesJa[] = {
         L"メジャー", L"マイナー", L"ハーモニック", L"メロディック",
         L"ドリアン", L"フリジアン", L"リディアン", L"ミクソリディアン", L"ロクリアン"
@@ -199,15 +237,12 @@ void AppWindow::RenderToolbar(float x, float y, float width, float height) {
         L"Major", L"Minor", L"Harmonic", L"Melodic",
         L"Dorian", L"Phrygian", L"Lydian", L"Mixolydian", L"Locrian"
     };
-    int mIdx = std::clamp(pActive ? static_cast<int>(pActive->mode) : 0, 0, 8);
-    drawLabel(L.scaleLbl, TR(L"スケール", L"Scale"));
+    const int mIdx = std::clamp(pActive ? static_cast<int>(pActive->mode) : 0, 0, 8);
     DrawButton(L.scale, std::wstring(isEn ? modeNamesEn[mIdx] : modeNamesJa[mIdx]), IconType::None, false, false, false, D2D1_COLOR_F{0, 0, 0, 0}, true);
 
-    m_pRenderTarget->DrawLine(D2D1::Point2F(L.sepX1, r2Y + 2.0f), D2D1::Point2F(L.sepX1, r2Y + r2H - 2.0f), m_pBrushBorderLight, 1.0f);
+    m_pRenderTarget->DrawLine(D2D1::Point2F(L.sepX, y + 6.0f), D2D1::Point2F(L.sepX, band.bottom - 6.0f), m_pBrushBorderLight, 1.0f);
 
-    // 3. BPM (テキスト表示 ＋ 上下スピンボタン)
-    drawLabel(L.bpmLbl, L"BPM");
-
+    DrawTextSafe(L"BPM", m_pFontButton, L.bpmLbl, m_pBrushTextMuted);
     m_pRenderTarget->FillRoundedRectangle(D2D1::RoundedRect(L.bpmVal, 3.0f, 3.0f), m_pBrushCardBg);
     m_pRenderTarget->DrawRoundedRectangle(D2D1::RoundedRect(L.bpmVal, 3.0f, 3.0f), m_pBrushBorder, 1.0f);
     DrawTextSafe(std::to_wstring(pActive ? pActive->bpm : 120), m_pFontButton, L.bpmVal, m_pBrushText);
@@ -217,51 +252,19 @@ void AppWindow::RenderToolbar(float x, float y, float width, float height) {
     DrawButton(L.spinDown, L"", IconType::None);
     DrawChevronV(L.spinDown, m_pBrushText, false);
 
-    // 4. TAPテンポボタン (点灯対応)
     DrawButton(L.tap, L"TAP", IconType::None, false, false, m_tapBlinked, Theme::AccentWarm);
 
-    m_pRenderTarget->DrawLine(D2D1::Point2F(L.sepX2, r2Y + 2.0f), D2D1::Point2F(L.sepX2, r2Y + r2H - 2.0f), m_pBrushBorderLight, 1.0f);
+    // 全パートへの反映（オン時は強調色）。Ctrl 押下中は実効状態（反転後）を示す
+    const bool linkActive = IsPartLinkActive();
+    const bool shortLabel = L.link.right - L.link.left < 150.0f;
+    const wchar_t* linkText = shortLabel ? (linkActive ? TR(L"反映：オン", L"All: On") : TR(L"反映：オフ", L"All: Off"))
+                                         : (linkActive ? TR(L"全パートに反映：オン", L"All parts: On") : TR(L"全パートに反映：オフ", L"All parts: Off"));
+    DrawButton(L.link, linkText, IconType::Link, false, false, linkActive, Theme::AccentAction);
 
-    // 5. 音色
-    const wchar_t* presetNamesJa[] = { L"グランドピアノ", L"ウォームパッド", L"エレピ", L"ストリングス" };
-    const wchar_t* presetNamesEn[] = { L"Grand Piano", L"Warm Pad", L"E.Piano", L"Strings" };
-    int pIdx = std::clamp(static_cast<int>(m_synth.GetPreset()), 0, 3);
-    drawLabel(L.soundLbl, TR(L"音色", L"Sound"));
-    DrawButton(L.sound, std::wstring(isEn ? presetNamesEn[pIdx] : presetNamesJa[pIdx]), IconType::None, false, false, false, D2D1_COLOR_F{0, 0, 0, 0}, true);
-
-    // 6. ボイシング
-    const wchar_t* voicingNamesJa[] = { L"基本形", L"Drop2", L"Drop3", L"OpenSpread", L"Closed" };
-    const wchar_t* voicingNamesEn[] = { L"Root", L"Drop2", L"Drop3", L"OpenSpread", L"Closed" };
-    int vIdx = std::clamp(static_cast<int>(m_selectedVoicing), 0, 4);
-    drawLabel(L.voicingLbl, TR(L"ボイシング", L"Voicing"));
-    DrawButton(L.voicing, std::wstring(isEn ? voicingNamesEn[vIdx] : voicingNamesJa[vIdx]), IconType::None, false, false, false, D2D1_COLOR_F{0, 0, 0, 0}, true);
-
-    // 7. ベース
-    const wchar_t* bassNamesJa[] = { L"なし", L"-1 Oct", L"-2 Oct", L"両方" };
-    const wchar_t* bassNamesEn[] = { L"Off", L"-1 Oct", L"-2 Oct", L"Both" };
-    int bIdx = std::clamp(m_bassOctaveMode, 0, 3);
-    drawLabel(L.bassLbl, TR(L"ベース", L"Bass"));
-    DrawButton(L.bass, std::wstring(isEn ? bassNamesEn[bIdx] : bassNamesJa[bIdx]), IconType::None, false, false, false, D2D1_COLOR_F{0, 0, 0, 0}, true);
-
-    // 8. 入力グリッド (追加するコードの音価) / 9. タイムライングリッド (スナップ/表示)
-    auto gridValueText = [&](int ticks) -> std::wstring {
-        if (ticks == TICKS_PER_BAR_4_4) return TR(L"1小節", L"1 Bar");
-        if (ticks == TICKS_PER_BEAT * 2) return TR(L"2拍", L"2 Beats");
-        if (ticks == TICKS_PER_BEAT / 2) return TR(L"1/2拍", L"1/2 Beat");
-        if (ticks == TICKS_PER_BEAT / 4) return TR(L"1/4拍", L"1/4 Beat");
-        return TR(L"1拍", L"1 Beat");
-    };
-    drawLabel(L.inputLbl, TR(L"入力", L"Input"));
-    DrawButton(L.input, gridValueText(m_inputGridTicks), IconType::None, false, false, false, D2D1_COLOR_F{0, 0, 0, 0}, true);
-
-    drawLabel(L.gridLbl, TR(L"グリッド", L"Grid"));
-    DrawButton(L.grid, gridValueText(m_timelineGridTicks), IconType::None, false, false, false, D2D1_COLOR_F{0, 0, 0, 0}, true);
-
-    m_pRenderTarget->DrawLine(D2D1::Point2F(L.sepX3, r2Y + 2.0f), D2D1::Point2F(L.sepX3, r2Y + r2H - 2.0f), m_pBrushBorderLight, 1.0f);
-
-    // 下段右端: パート連動リンク（オン時は強調色）
-    // Ctrl 押下中は実効状態（反転後）を点灯で示す
-    DrawButton(L.link, L"", IconType::Link, false, false, IsPartLinkActive(), Theme::AccentAction);
+    AddTip(L.spinUp, TR(L"BPMを上げる", L"Faster"));
+    AddTip(L.spinDown, TR(L"BPMを下げる", L"Slower"));
+    AddTip(L.tap, TR(L"拍に合わせて押してテンポを測る", L"Tap along to measure the tempo"));
+    AddTip(L.link, TR(L"キー・BPMの変更を、同じ値のパートにも反映する (Ctrlで反転)", L"Apply key/BPM changes to parts with the same value (Ctrl inverts)"));
 }
 
 // ---------------------------------------------------------------------------
@@ -278,7 +281,7 @@ void AppWindow::RenderLeftPane(float x, float y, float width, float height) {
     m_pRenderTarget->PushAxisAlignedClip(contentClip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
 
     // 描画とヒットテストで共通のレイアウト（上から: ダイアトニック → テキスト入力 → カスタムコードビルダー）
-    const LeftPaneLayout L = ComputeLeftPaneLayout(y, width);
+    const LeftPaneLayout L = ComputeLeftPaneLayout(y, width, m_accCustomBuilderOpen, y + height);
     const float pad = L.pad;
     const float innerW = L.innerW;
     const float left = x + pad;
@@ -323,11 +326,18 @@ void AppWindow::RenderLeftPane(float x, float y, float width, float height) {
     m_pRenderTarget->DrawLine(D2D1::Point2F(left, L.sep1Y), D2D1::Point2F(x + width - pad, L.sep1Y), m_pBrushBorderLight, 1.0f);
 
     // セクション2: コード進行テキスト入力（入力専用。EDIT コントロールは L.editY に配置）
+    if (m_darkTheme && m_hwndEdit && IsWindowVisible(m_hwndEdit)) {
+        const D2D1_RECT_F frame = D2D1::RectF(L.pad + 0.5f, L.editY + 0.5f, L.pad + L.innerW - 0.5f, L.editY + L.editH - 0.5f);
+        m_pRenderTarget->FillRectangle(frame, m_pBrushCardBg);
+        m_pRenderTarget->DrawRectangle(frame, m_pBrushBorderLight, 1.0f);
+    }
     D2D1_RECT_F rcTitle2 = D2D1::RectF(left, L.textTitleY, x + width - pad, L.textTitleY + 17.0f);
     DrawTextSafe(TR(L"コード進行テキスト入力", L"Chord Progression Input"), m_pFontInspector, rcTitle2, m_pBrushText);
 
-    D2D1_RECT_F rcApply = D2D1::RectF(left, L.applyY, x + width - pad, L.applyY + L.applyH);
-    DrawButton(rcApply, TR(L"反映 (Ctrl+Enter)", L"Apply (Ctrl+Enter)"), IconType::None, false, false, true, Theme::AccentAction);
+    DrawButton(AppendButtonRect(L, left), TR(L"末尾に追加 (Ctrl+Enter)", L"Append (Ctrl+Enter)"), IconType::None, false, false, true, Theme::AccentAction);
+    const D2D1_RECT_F rcRecall = RecallButtonRect(L, left);
+    DrawButton(rcRecall, L"", IconType::None);
+    DrawTextSafe(TR(L"戻す", L"Recall"), m_pFontButton, rcRecall, m_lastAppliedText.empty() ? m_pBrushTextMuted : m_pBrushText);
 
     m_pRenderTarget->DrawLine(D2D1::Point2F(left, L.sep2Y), D2D1::Point2F(x + width - pad, L.sep2Y), m_pBrushBorderLight, 1.0f);
 
@@ -414,7 +424,8 @@ void AppWindow::RenderCenterPane(float x, float y, float width, float height) {
 
     // パートタブバー (中央ペイン上部、幅 centerW)
     RenderPartTabs(x, y, width, m_partTabHeight);
-    float contentY = y + m_partTabHeight;
+    RenderPartBand(x, y + m_partTabHeight, width);
+    float contentY = y + m_partTabHeight + kPartBandHeight;
 
     // 最下部: 鍵盤＋インスペクター統合ドック (鍵盤表示時 68px / 非表示時 28px)
     float curDockH = m_showKeyboard ? m_bottomDockHeight : 28.0f;
@@ -544,8 +555,17 @@ void AppWindow::RenderCenterPane(float x, float y, float width, float height) {
                 lb.implicitName ? m_pBrushBorder : m_pBrushAccent, 2.5f);
         }
         if (!lb.hasLabel) continue;
-        m_pRenderTarget->PushAxisAlignedClip(lb.rc, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-        DrawTextSafe(ToWString(lb.name), m_pFontRuler, lb.rc, lb.implicitName ? m_pBrushTextMuted : m_pBrushAccent);
+        // 小節番号と区別できるよう、名前の後ろに帯を敷く（マーカーはアクセント色の薄い帯）
+        const D2D1_RECT_F band = D2D1::RectF(lb.rc.left - 2.0f, lb.rc.top - 1.0f, lb.rc.right, lb.rc.bottom + 2.0f);
+        if (lb.implicitName) {
+            m_pRenderTarget->FillRectangle(band, m_pBrushBorderLight);
+        } else {
+            m_pBrushAccent->SetOpacity(0.22f);
+            m_pRenderTarget->FillRectangle(band, m_pBrushAccent);
+            m_pBrushAccent->SetOpacity(1.0f);
+        }
+        m_pRenderTarget->PushAxisAlignedClip(band, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        DrawTextSafe(ToWString(lb.name), m_pFontRuler, lb.rc, m_pBrushText);
         m_pRenderTarget->PopAxisAlignedClip();
     }
 
@@ -568,6 +588,12 @@ void AppWindow::RenderCenterPane(float x, float y, float width, float height) {
         const float gripX = x + width * 0.5f;
         D2D1_RECT_F gripRc = D2D1::RectF(gripX - 16.0f, prY - 2.5f, gripX + 16.0f, prY + 2.5f);
         m_pRenderTarget->FillRoundedRectangle(D2D1::RoundedRect(gripRc, 2.5f, 2.5f), splitActive ? m_pBrushAccent : m_pBrushBorder);
+    }
+
+    // ピアノロール側の終端線
+    const float songEndX = x + static_cast<float>(bars.size()) * barWidth - m_timelineScrollX;
+    if (!bars.empty() && songEndX >= x + kTimelineGutter && songEndX <= x + width) {
+        m_pRenderTarget->DrawLine(D2D1::Point2F(songEndX, prY), D2D1::Point2F(songEndX, scrollY), m_pBrushTextMuted, 2.0f);
     }
 
     // 再生ヘッド
@@ -595,7 +621,7 @@ void AppWindow::RenderPartTabs(float x, float y, float width, float height) {
     float bottomY = y + height;
     m_pRenderTarget->DrawLine(D2D1::Point2F(x, bottomY), D2D1::Point2F(x + width, bottomY), m_pBrushBorder, 1.0f);
 
-    auto drawFolderTab = [&](const D2D1_RECT_F& rc, const std::wstring& label, bool isActive) {
+    auto drawFolderTab = [&](const D2D1_RECT_F& rc, const std::wstring& label, bool isActive, bool showPencil) {
         m_pRenderTarget->FillRectangle(rc, isActive ? m_pBrushBg : m_pBrushCardBg);
         m_pRenderTarget->DrawLine(D2D1::Point2F(rc.left, rc.top), D2D1::Point2F(rc.left, rc.bottom), m_pBrushBorder, 1.0f);
         m_pRenderTarget->DrawLine(D2D1::Point2F(rc.right, rc.top), D2D1::Point2F(rc.right, rc.bottom), m_pBrushBorder, 1.0f);
@@ -606,9 +632,25 @@ void AppWindow::RenderPartTabs(float x, float y, float width, float height) {
         } else {
             m_pRenderTarget->DrawLine(D2D1::Point2F(rc.left, rc.top), D2D1::Point2F(rc.right, rc.top), m_pBrushBorder, 1.0f);
         }
-        m_pRenderTarget->PushAxisAlignedClip(D2D1::RectF(rc.left + 2.0f, rc.top, rc.right - 2.0f, rc.bottom), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-        DrawTextSafe(label, m_pFontTab, rc, isActive ? m_pBrushAccent : m_pBrushTextMuted);
+        D2D1_RECT_F labelRc = rc;
+        if (showPencil) labelRc.right -= kTabPencilWidth;
+        m_pRenderTarget->PushAxisAlignedClip(D2D1::RectF(labelRc.left + 2.0f, labelRc.top, labelRc.right - 2.0f, labelRc.bottom), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        DrawTextSafe(label, m_pFontTab, labelRc, isActive ? m_pBrushAccentText : m_pBrushTextMuted);
         m_pRenderTarget->PopAxisAlignedClip();
+
+        if (showPencil) { // 名称変更の鉛筆
+            const float l = rc.right - 17.0f;
+            const float t = (rc.top + rc.bottom) * 0.5f - 5.0f;
+            auto line = [&](float x1, float y1, float x2, float y2) {
+                m_pRenderTarget->DrawLine(D2D1::Point2F(l + x1, t + y1), D2D1::Point2F(l + x2, t + y2), m_pBrushTextMuted, 1.2f);
+            };
+            line(0.0f, 10.0f, 1.0f, 7.0f);
+            line(1.0f, 7.0f, 8.0f, 0.0f);
+            line(8.0f, 0.0f, 10.0f, 2.0f);
+            line(10.0f, 2.0f, 3.0f, 9.0f);
+            line(3.0f, 9.0f, 0.0f, 10.0f);
+            line(1.0f, 7.0f, 3.0f, 9.0f);
+        }
     };
 
     const auto& parts = m_partManager.GetParts();
@@ -642,34 +684,39 @@ void AppWindow::RenderPartTabs(float x, float y, float width, float height) {
         return cut.empty() ? std::wstring(L"…") : cut + L"…";
     };
 
-    // 横幅縮小時にタブや［＋パート］ボタンが隠れないよう動的縮小計算
-    float rightReserve = m_showRightPane ? 8.0f : 114.0f;
-    float availTotalW = std::max(200.0f, width - 8.0f - rightReserve);
-    size_t totalTabs = parts.empty() ? 1 : parts.size();
-    bool compactAdd = (availTotalW < totalTabs * 86.0f + 68.0f);
-    float addBtnW = compactAdd ? 32.0f : 66.0f;
-    float availTabsW = std::max(120.0f, availTotalW - addBtnW - 6.0f);
-    float pTabW = std::clamp((availTabsW - static_cast<float>(totalTabs) * 3.0f) / static_cast<float>(totalTabs), 32.0f, 120.0f);
-
-    float curX = x + 8.0f;
+    const PartTabLayout layout = ComputePartTabLayout(x, width, y, height, parts.size(), m_showRightPane);
+    const float pTabW = layout.tabW;
+    float curX = layout.startX;
     float tabY = y + 3.0f;
 
     for (size_t i = 0; i < parts.size(); ++i) {
         bool isActive = (!m_isMergedView && static_cast<int>(i) == activeIdx);
-        std::wstring pName = fitTabLabel(parts[i], pTabW - 12.0f);
+        const bool showPencil = isActive && pTabW >= kTabPencilMinWidth;
+        std::wstring pName = fitTabLabel(parts[i], pTabW - 12.0f - (showPencil ? kTabPencilWidth : 0.0f));
         D2D1_RECT_F rcPart = D2D1::RectF(curX, tabY, curX + pTabW, bottomY);
-        drawFolderTab(rcPart, pName, isActive);
+        drawFolderTab(rcPart, pName, isActive, showPencil);
+        if (showPencil) {
+            AddTip(D2D1::RectF(rcPart.right - kTabPencilWidth, rcPart.top, rcPart.right, rcPart.bottom),
+                   TR(L"パート名を変更", L"Rename the part"));
+        }
         curX += pTabW + 3.0f;
     }
 
-    curX += 2.0f;
-    D2D1_RECT_F rcAdd = D2D1::RectF(curX, y + 3.0f, curX + addBtnW, bottomY - 3.0f);
-    DrawButton(rcAdd, compactAdd ? L"" : TR(L"パート", L"Part"), IconType::Plus);
+    DrawButton(layout.add, layout.compact ? L"" : TR(L"パート", L"Part"), IconType::Plus);
+    AddTip(layout.add, TR(L"新しいパートを追加", L"Add a part"));
 
-    // 右ペイン格納時は右端に展開ボタンを表示
+    // 全パート結合 (結合した内容を新しいパートへ複製する)。暗色の塗りは白文字が読める暖色にする
+    DrawButton(layout.merge, layout.compact ? L"" : TR(L"結合（複製）", L"Merge (copy)"), IconType::Merge, false, false, true,
+               m_darkTheme ? Theme::AccentWarm : Theme::IconMaterial);
+    AddTip(layout.merge, TR(L"全パートをつないだ複製を作る（元のパートとは連動しない）", L"Make a joined copy of all parts (not linked to them)"));
+
+    // 全パートを順に聴く（結合も複製もしない）
+    DrawButton(layout.playAll, layout.compact ? L"" : TR(L"通し再生", L"Play all"), IconType::Play, false, false, m_playAll, Theme::AccentAction);
+    AddTip(layout.playAll, TR(L"先頭のパートから順に再生する", L"Play every part in order"));
+
+    // 右ペインを閉じているときは右端に開くボタンを出す
     if (!m_showRightPane) {
-        D2D1_RECT_F rcExpand = D2D1::RectF(x + width - 108.0f, y + 3.0f, x + width - 8.0f, bottomY - 3.0f);
-        DrawButton(rcExpand, TR(L"« コード提案", L"« Chords"), IconType::None, false, false, true, Theme::AccentAction);
+        DrawButton(layout.expand, TR(L"« 音と提案", L"« Sound/Ideas"), IconType::None, false, false, true, Theme::AccentAction);
     }
 }
 
@@ -685,7 +732,7 @@ void AppWindow::RenderTimelineCards(float x, float y, float width, float height)
     std::vector<Bar> bars = m_isMergedView ? m_partManager.GenerateMergedProgression() : (pActive ? pActive->bars : std::vector<Bar>{});
     float barWidth = m_pixelsPerBeat * 4.0f;
     size_t numBars = std::max<size_t>(bars.size() + 16, 64);
-    int gridDivisions = std::clamp(TICKS_PER_BAR_4_4 / std::max(120, m_timelineGridTicks), 1, 16);
+    const int gridDivisions = VisibleGridDivisions(std::clamp(TICKS_PER_BAR_4_4 / std::max(120, m_timelineGridTicks), 1, 16), barWidth);
 
     // 1. 背景グリッド線 (カードの下層に描画するため、コード文字の上に線が被らない)
     for (size_t b = 0; b <= numBars; ++b) {
@@ -750,8 +797,10 @@ void AppWindow::RenderTimelineCards(float x, float y, float width, float height)
                 continue;
             }
 
-            std::wstring cName = ToWString(chord.rootName + chord.qualitySuffix);
-            if (!chord.bassName.empty()) cName += L"/" + ToWString(chord.bassName);
+            // ルート音を解釈できないコードは入力した文字のまま表示し、警告枠を付ける（音は出ない）
+            const bool isUnknown = chord.rootPitch == PitchClass::Unknown;
+            std::wstring cName = ToWString(isUnknown ? chord.rawText : chord.rootName + chord.qualitySuffix);
+            if (!isUnknown && !chord.bassName.empty()) cName += L"/" + ToWString(chord.bassName);
 
             std::wstring degree = ToWString(chord.degreeRoman);
             if (chord.octaveOffset != 0) {
@@ -760,8 +809,49 @@ void AppWindow::RenderTimelineCards(float x, float y, float width, float height)
                 degree += L"oct";
             }
 
-            DrawCard(cardRc, cName, degree, false, isSel, false, true, false);
+            // × は誤って押さないよう、選択中かマウスが乗っているカードだけに出す
+            const bool showClose = cardRc.right - cardRc.left >= kCardCloseMinWidth &&
+                                   (isSel || PtInRectF(cardRc, m_hoverX, m_hoverY));
+            DrawCard(cardRc, cName, degree, false, isSel, false, true, false, showClose);
+            if (showClose && !m_isMergedView) {
+                AddTip(D2D1::RectF(cardRc.right - 16.0f, cardRc.top + 2.0f, cardRc.right - 2.0f, cardRc.top + 16.0f),
+                       TR(L"このコードを削除", L"Delete this chord"));
+            }
+            if (isUnknown) {
+                m_pRenderTarget->DrawRoundedRectangle(D2D1::RoundedRect(cardRc, 6.0f, 6.0f), m_pBrushStopText, 2.0f);
+                DrawTextInBox(TR(L"読めません", L"Unreadable"), m_pFontCardDegree,
+                              D2D1::RectF(cardRc.left, cardRc.bottom - 18.0f, cardRc.right, cardRc.bottom - 2.0f), m_pBrushStopText, 2.0f);
+            }
         }
+    }
+
+    // 進行の終わり
+    const float endX = x + static_cast<float>(bars.size()) * barWidth - m_timelineScrollX;
+    if (!bars.empty() && endX >= x + kTimelineGutter && endX <= x + width) {
+        m_pRenderTarget->DrawLine(D2D1::Point2F(endX, y), D2D1::Point2F(endX, y + height), m_pBrushTextMuted, 2.0f);
+        DrawTextSafe(TR(L"ここで終わり", L"End"), m_pFontRuler,
+                     D2D1::RectF(endX + 5.0f, y + 6.0f, endX + 90.0f, y + 22.0f), m_pBrushTextMuted);
+    }
+
+    // コードがまだ無いパートには入力方法を出す（描くだけで、クリックやドロップは妨げない）
+    bool hasChord = false;
+    for (const auto& bar : bars) {
+        for (const auto& chord : bar.chords) {
+            if (!chord.isRest) { hasChord = true; break; }
+        }
+        if (hasChord) break;
+    }
+    if (!hasChord && !m_isMergedView) {
+        const float boxW = std::min(540.0f, width - 24.0f);
+        const float boxH = std::min(44.0f, cardH);
+        const D2D1_RECT_F box = D2D1::RectF(x + 12.0f, cardY + (cardH - boxH) * 0.5f, x + 12.0f + boxW, cardY + (cardH + boxH) * 0.5f);
+        m_pRenderTarget->FillRoundedRectangle(D2D1::RoundedRect(box, 6.0f, 6.0f), m_pBrushCardBg);
+        m_pRenderTarget->DrawRoundedRectangle(D2D1::RoundedRect(box, 6.0f, 6.0f), m_pBrushBorderLight, 1.0f);
+        m_pRenderTarget->PushAxisAlignedClip(box, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        DrawTextSafe(TR(L"左のテキスト欄に入力して Ctrl+Enter、または\n左のコードをクリックかドラッグすると追加できます。",
+                        L"Type in the box on the left and press Ctrl+Enter,\nor click or drag a chord from the left."),
+                     m_pFontInspector, D2D1::RectF(box.left + 10.0f, box.top + 5.0f, box.right - 10.0f, box.bottom - 3.0f), m_pBrushTextMuted);
+        m_pRenderTarget->PopAxisAlignedClip();
     }
 }
 
@@ -844,7 +934,7 @@ void AppWindow::RenderPianoRoll(float x, float y, float width, float height) {
 
     // 2. 垂直グリッド線 (ノートバーの背面に描画し、左端ガイド列 x+guideW より右側のみに制限)
     size_t numBars = std::max<size_t>(bars.size() + 16, 64);
-    int gridDivisions = std::clamp(TICKS_PER_BAR_4_4 / std::max(120, m_timelineGridTicks), 1, 16);
+    const int gridDivisions = VisibleGridDivisions(std::clamp(TICKS_PER_BAR_4_4 / std::max(120, m_timelineGridTicks), 1, 16), barWidth);
     for (size_t b = 0; b <= numBars; ++b) {
         float bx = x + b * barWidth - m_timelineScrollX;
         if (bx < x - barWidth || bx > x + width) continue;
@@ -911,7 +1001,7 @@ void AppWindow::RenderPianoRoll(float x, float y, float width, float height) {
                                 m_pRenderTarget->PushAxisAlignedClip(noteRc, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
                                 std::string nName = MusicEngine::PitchToNoteForKey(static_cast<PitchClass>(n % 12), keyRoot, mode) + std::to_string(n / 12 - 1);
                                 D2D1_RECT_F lblRc = D2D1::RectF(noteRc.left + 4.0f, ny - 2.0f, noteRc.right - 2.0f, ny + noteRowH + 2.0f);
-                                DrawTextSafe(ToWString(nName), m_pFontCardDegree, lblRc, m_pBrushBg);
+                                DrawTextSafe(ToWString(nName), m_pFontCardDegree, lblRc, m_pBrushOnAccent);
                                 m_pRenderTarget->PopAxisAlignedClip();
                             }
                         }
@@ -982,7 +1072,7 @@ void AppWindow::RenderBottomDock(float x, float y, float width, float height) {
                 float wx = kbX + curWhite * whiteKeyW;
                 D2D1_RECT_F wRc = D2D1::RectF(wx, kbY, wx + whiteKeyW - 1.0f, kbY + whiteKeyH);
                 bool isHighlighted = (std::find(activeNotes.begin(), activeNotes.end(), n) != activeNotes.end());
-                m_pRenderTarget->FillRectangle(wRc, isHighlighted ? m_pBrushAccent : m_pBrushBg);
+                m_pRenderTarget->FillRectangle(wRc, isHighlighted ? m_pBrushAccent : m_pBrushWhiteKey);
                 m_pRenderTarget->DrawRectangle(wRc, m_pBrushBorder, 1.0f);
                 curWhite++;
             }
@@ -999,7 +1089,7 @@ void AppWindow::RenderBottomDock(float x, float y, float width, float height) {
                 float bx = kbX + curWhite * whiteKeyW - blackKeyW * 0.5f;
                 D2D1_RECT_F bRc = D2D1::RectF(bx, kbY, bx + blackKeyW, kbY + blackKeyH);
                 bool isHighlighted = (std::find(activeNotes.begin(), activeNotes.end(), n) != activeNotes.end());
-                m_pRenderTarget->FillRectangle(bRc, isHighlighted ? m_pBrushAccent : m_pBrushText);
+                m_pRenderTarget->FillRectangle(bRc, isHighlighted ? m_pBrushAccent : m_pBrushBlackKey);
                 m_pRenderTarget->DrawRectangle(bRc, m_pBrushBorder, 1.0f);
             } else {
                 curWhite++;
@@ -1040,34 +1130,32 @@ void AppWindow::RenderBottomDock(float x, float y, float width, float height) {
         }
     }
 
-    float rightControlsW = 132.0f;
+    const DockControlRects dock = ComputeDockControls(x, y, width, height, m_showKeyboard);
+    const float rightControlsW = m_showKeyboard ? 132.0f : 228.0f;
     if (m_showKeyboard) {
         D2D1_RECT_F rcMainText = D2D1::RectF(inspX, y + 10.0f, x + width - rightControlsW, y + 32.0f);
-        DrawTextSafe(mainChordText, m_pFontInspector, rcMainText, m_pBrushText);
+        DrawTextEllipsis(mainChordText, m_pFontInspector, rcMainText, m_pBrushText, 0.0f);
 
         D2D1_RECT_F rcDetails = D2D1::RectF(inspX, y + 34.0f, x + width - rightControlsW, y + 60.0f);
-        DrawTextSafe(detailsText, m_pFontInspector, rcDetails, m_pBrushTextMuted);
+        DrawTextEllipsis(detailsText, m_pFontInspector, rcDetails, m_pBrushTextMuted, 0.0f);
     } else {
         std::wstring combined = mainChordText + (detailsText.empty() ? L"" : (L"   |   " + detailsText));
         D2D1_RECT_F rcSingle = D2D1::RectF(inspX, y + 5.0f, x + width - rightControlsW, y + height - 3.0f);
-        DrawTextSafe(combined, m_pFontInspector, rcSingle, m_pBrushText);
+        DrawTextEllipsis(combined, m_pFontInspector, rcSingle, m_pBrushText, 0.0f);
     }
 
-    // 鍵盤切替アイコンボタン ＆ 虫眼鏡ズームコントロール
-    float ctrlY = y + (height - 22.0f) * 0.5f;
-    float kbToggleX = x + width - 124.0f;
-    D2D1_RECT_F rcKbToggle = D2D1::RectF(kbToggleX, ctrlY, kbToggleX + 32.0f, ctrlY + 22.0f);
-    DrawButton(rcKbToggle, L"", IconType::Keyboard, false, false, m_showKeyboard);
-
-    float zoomX = x + width - 84.0f;
-    D2D1_RECT_F rcZoomIcon = D2D1::RectF(zoomX, ctrlY + 1.0f, zoomX + 20.0f, ctrlY + 21.0f);
-    DrawIcon(IconType::Zoom, rcZoomIcon, m_pBrushTextMuted);
-
-    D2D1_RECT_F rcMinus = D2D1::RectF(zoomX + 22.0f, ctrlY, zoomX + 46.0f, ctrlY + 22.0f);
-    DrawButton(rcMinus, L"-", IconType::None);
-
-    D2D1_RECT_F rcPlus = D2D1::RectF(zoomX + 50.0f, ctrlY, zoomX + 74.0f, ctrlY + 22.0f);
-    DrawButton(rcPlus, L"+", IconType::None);
+    // 鍵盤切替・横幅・表示位置の操作
+    DrawButton(dock.keyboard, L"", IconType::Keyboard, false, false, m_showKeyboard);
+    DrawTextSafe(TR(L"横幅", L"Zoom"), m_pFontButton, dock.zoomLabel, m_pBrushTextMuted);
+    DrawButton(dock.minus, L"-", IconType::None);
+    DrawButton(dock.plus, L"+", IconType::None);
+    DrawButton(dock.home, TR(L"先頭", L"Top"), IconType::None);
+    DrawButton(dock.fit, TR(L"全体", L"Fit"), IconType::None);
+    AddTip(dock.home, TR(L"先頭へ戻る", L"Go to the beginning"));
+    AddTip(dock.fit, TR(L"全体が入る横幅にする", L"Fit everything in view"));
+    AddTip(dock.keyboard, TR(L"鍵盤の表示を切り替える", L"Show or hide the keyboard"));
+    AddTip(dock.minus, TR(L"タイムラインの横幅を縮める", L"Narrow the timeline"));
+    AddTip(dock.plus, TR(L"タイムラインの横幅を広げる", L"Widen the timeline"));
 }
 
 // ---------------------------------------------------------------------------
@@ -1104,97 +1192,200 @@ void AppWindow::RenderRightPane(float x, float y, float width, float height) {
     m_pRenderTarget->FillRectangle(paneRect, m_pBrushBg);
     m_pRenderTarget->DrawLine(D2D1::Point2F(x, y), D2D1::Point2F(x, y + height), m_pBrushBorder, 1.0f);
 
-    float curY = y + 6.0f;
-    float pad = 12.0f;
-    float innerW = width - pad * 2.0f;
+    RenderInspector(x, y, width);
 
-    bool use7th = MusicEngine::IsSeventhDiatonicTab(m_diatonicChordTypeTab);
+    const RightTabsLayout tabs = ComputeRightTabs(x, y, width);
+    m_pRenderTarget->DrawLine(D2D1::Point2F(x + 12.0f, tabs.ideas.top - 3.0f), D2D1::Point2F(x + width - 12.0f, tabs.ideas.top - 3.0f), m_pBrushBorder, 1.0f);
+    DrawButton(tabs.ideas, TR(L"提案", L"Ideas"), IconType::None, false, false, m_rightTab == 0, Theme::AccentAction);
+    DrawButton(tabs.sound, TR(L"音と入力", L"Sound/Input"), IconType::None, false, false, m_rightTab == 1, Theme::AccentAction);
 
-    D2D1_RECT_F titleRc = D2D1::RectF(x + pad, curY, x + width - pad - 126.0f, curY + 20.0f);
-    DrawTextSafe(TR(L"コード提案", L"Chord Ideas"), m_pFontInspector, titleRc, m_pBrushText);
+    if (m_rightTab == 1) {
+        RenderSoundPanel(x, width, tabs.contentTop);
+        return;
+    }
 
-    D2D1_RECT_F rcMode3 = D2D1::RectF(x + width - pad - 122.0f, curY - 1.0f, x + width - pad - 90.0f, curY + 19.0f);
-    D2D1_RECT_F rcMode7 = D2D1::RectF(x + width - pad - 88.0f, curY - 1.0f, x + width - pad - 58.0f, curY + 19.0f);
-    DrawButton(rcMode3, TR(L"3和音", L"Triad"), IconType::None, false, false, !use7th);
-    DrawButton(rcMode7, L"7th", IconType::None, false, false, use7th);
+    const bool use7th = MusicEngine::IsSeventhDiatonicTab(m_diatonicChordTypeTab);
+    DrawButton(tabs.triad, TR(L"3和音", L"Triad"), IconType::None, false, false, !use7th);
+    DrawButton(tabs.seventh, L"7th", IconType::None, false, false, use7th);
 
-    D2D1_RECT_F rcCollapse = D2D1::RectF(x + width - pad - 52.0f, curY - 1.0f, x + width - pad, curY + 19.0f);
-    DrawButton(rcCollapse, TR(L"» 格納", L"» Hide"), IconType::None);
-    curY += 22.0f;
+    const float paneBottom = y + height - 4.0f;
+    const bool open[4] = { m_accSuggestionsOpen, m_accBorrowOpen, m_accSecondaryOpen, m_accTemplatesOpen };
+    const IdeaLayout L = ComputeScrolledIdeas(x, width, tabs.contentTop, paneBottom, open, m_ideaScroll);
+
+    m_pRenderTarget->PushAxisAlignedClip(D2D1::RectF(x, tabs.contentTop, x + width, paneBottom), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
 
     // 1. 次のコード候補
-    D2D1_RECT_F hSug = D2D1::RectF(x + pad, curY, x + width - pad, curY + 21.0f);
-    DrawSectionHeader(hSug, TR(L"次のコード候補", L"Next Chord Suggestions"), m_accSuggestionsOpen);
-    curY += 24.0f;
-
+    DrawSectionHeader(L.head[0], TR(L"次のコード候補", L"Next Chord Suggestions"), m_accSuggestionsOpen);
     if (m_accSuggestionsOpen) {
-        auto suggestions = BuildSuggestionList(use7th);
-        float sCardW = (innerW - 3.0f * 4.0f) / 4.0f;
-        float sCardH = 38.0f;
-
+        const auto suggestions = BuildSuggestionList(use7th);
         for (size_t i = 0; i < std::min<size_t>(suggestions.size(), 4); ++i) {
-            float cx = x + pad + i * (sCardW + 4.0f);
-            D2D1_RECT_F cardRc = D2D1::RectF(cx, curY, cx + sCardW, curY + sCardH);
             const auto& chord = suggestions[i];
-            DrawCard(cardRc, ToWString(chord.rootName + chord.qualitySuffix), ToWString(chord.degreeRoman), false, false);
+            DrawCard(L.suggestion[i], ToWString(chord.rootName + chord.qualitySuffix), ToWString(chord.degreeRoman), false, false);
         }
-        curY += sCardH + 7.0f;
     }
 
     // 2. 借用コード
-    D2D1_RECT_F hBorrow = D2D1::RectF(x + pad, curY, x + width - pad, curY + 21.0f);
-    DrawSectionHeader(hBorrow, TR(L"借用コード (エモ・転調感)", L"Borrowed Chords (Modal)"), m_accBorrowOpen);
-    curY += 24.0f;
-
+    DrawSectionHeader(L.head[1], TR(L"借用コード (エモ・転調感)", L"Borrowed Chords (Modal)"), m_accBorrowOpen);
     if (m_accBorrowOpen) {
-        auto borrowChords = BuildBorrowedList(use7th);
-        float bCardW = (innerW - 2.0f * 4.0f) / 3.0f;
-        float bCardH = 38.0f;
-
+        const auto borrowChords = BuildBorrowedList(use7th);
         for (size_t i = 0; i < std::min<size_t>(borrowChords.size(), 6); ++i) {
-            float cx = x + pad + (i % 3) * (bCardW + 4.0f);
-            float cy = curY + (i / 3) * (bCardH + 4.0f);
-            D2D1_RECT_F cardRc = D2D1::RectF(cx, cy, cx + bCardW, cy + bCardH);
             const auto& chord = borrowChords[i];
-            DrawCard(cardRc, ToWString(chord.rootName + chord.qualitySuffix), ToWString(chord.degreeRoman), false, false);
+            DrawCard(L.borrowed[i], ToWString(chord.rootName + chord.qualitySuffix), ToWString(chord.degreeRoman), false, false);
         }
-        curY += (bCardH * 2.0f + 4.0f) + 7.0f;
     }
 
     // 3. 繋ぎコード
-    D2D1_RECT_F hSec = D2D1::RectF(x + pad, curY, x + width - pad, curY + 21.0f);
-    DrawSectionHeader(hSec, TR(L"繋ぎコード (セカンダリー)", L"Secondary Dominants"), m_accSecondaryOpen);
-    curY += 24.0f;
-
+    DrawSectionHeader(L.head[2], TR(L"繋ぎコード (セカンダリー)", L"Secondary Dominants"), m_accSecondaryOpen);
     if (m_accSecondaryOpen) {
-        auto secChords = BuildSecondaryList();
-        float scCardW = (innerW - 2.0f * 4.0f) / 3.0f;
-        float scCardH = 38.0f;
-
+        const auto secChords = BuildSecondaryList();
         for (size_t i = 0; i < std::min<size_t>(secChords.size(), 5); ++i) {
-            float cx = x + pad + (i % 3) * (scCardW + 4.0f);
-            float cy = curY + (i / 3) * (scCardH + 4.0f);
-            D2D1_RECT_F cardRc = D2D1::RectF(cx, cy, cx + scCardW, cy + scCardH);
             const auto& chord = secChords[i];
-            DrawCard(cardRc, ToWString(chord.rootName + chord.qualitySuffix), ToWString(chord.degreeRoman), false, false);
+            DrawCard(L.secondary[i], ToWString(chord.rootName + chord.qualitySuffix), ToWString(chord.degreeRoman), false, false);
         }
-        curY += (scCardH * 2.0f + 4.0f) + 7.0f;
     }
 
     // 4. 定番テンプレート
-    D2D1_RECT_F hTpl = D2D1::RectF(x + pad, curY, x + width - pad, curY + 21.0f);
-    DrawSectionHeader(hTpl, TR(L"定番テンプレート", L"Quick Templates"), m_accTemplatesOpen);
-    curY += 24.0f;
-
+    DrawSectionHeader(L.head[3], TR(L"定番テンプレート", L"Quick Templates"), m_accTemplatesOpen);
     if (m_accTemplatesOpen) {
         const auto& templates = MusicEngine::GetAllGenreTemplates();
-        float tplH = 22.0f;
-
         for (size_t i = 0; i < std::min<size_t>(templates.size(), 6); ++i) {
-            D2D1_RECT_F tplRc = D2D1::RectF(x + pad, curY, x + width - pad, curY + tplH);
-            DrawButton(tplRc, GetLocalizedTemplateName(templates[i], m_settingLanguage == 1), IconType::None);
-            curY += tplH + 3.0f;
+            const D2D1_RECT_F tplRc = L.templates[i];
+            // 行のクリックは試聴、「挿入」で末尾に追加
+            const D2D1_RECT_F insertRc = TemplateInsertRect(tplRc);
+            DrawButton(tplRc, L"", IconType::None);
+            DrawTextInBox(GetLocalizedTemplateName(templates[i], m_settingLanguage == 1), m_pFontButton,
+                          D2D1::RectF(tplRc.left, tplRc.top, insertRc.left - 2.0f, tplRc.bottom), m_pBrushText, 4.0f);
+            DrawButton(insertRc, TR(L"挿入", L"Add"), IconType::None);
         }
     }
+    m_pRenderTarget->PopAxisAlignedClip();
+
+    // 続きがあるときのスクロール位置
+    if (L.maxScroll > 0.0f) {
+        const float viewH = paneBottom - tabs.contentTop;
+        const float thumbH = std::max(20.0f, viewH * viewH / (viewH + L.maxScroll));
+        const float thumbY = tabs.contentTop + (viewH - thumbH) * (m_ideaScroll / L.maxScroll);
+        m_pRenderTarget->FillRoundedRectangle(
+            D2D1::RoundedRect(D2D1::RectF(x + width - 6.0f, thumbY, x + width - 2.0f, thumbY + thumbH), 2.0f, 2.0f), m_pBrushBorder);
+    }
+}
+
+void AppWindow::RenderInspector(float left, float top, float paneW) {
+    const InspectorLayout L = ComputeInspector(left, top, paneW);
+    const ChordToken* chord = InspectorChord();
+    const bool hasChord = chord != nullptr;
+    const bool sounding = hasChord && !chord->isRest;
+    const bool pitched = sounding && chord->rootPitch != PitchClass::Unknown;
+
+    std::wstring title;
+    if (hasChord) {
+        title = ToWString(pitched ? chord->rootName + chord->qualitySuffix : chord->rawText);
+        if (pitched && !chord->bassName.empty()) title += L"/" + ToWString(chord->bassName);
+        if (!chord->degreeRoman.empty()) title += L" (" + ToWString(chord->degreeRoman) + L")";
+        if (chord->isRest) title = TR(L"休符", L"Rest");
+        if (m_multiSelTicks.size() > 1) title += TR(L" ほか", L" +") + std::to_wstring(m_multiSelTicks.size() - 1) + TR(L"件", L"");
+    } else {
+        title = m_isMergedView ? TR(L"全体表示中は編集できません", L"Not editable in merged view")
+                               : TR(L"カードを選ぶと編集できます", L"Select a card to edit it");
+    }
+    DrawTextEllipsis(title, hasChord ? m_pFontCardTitle : m_pFontInspector, L.title, hasChord ? m_pBrushText : m_pBrushTextMuted, 0.0f);
+    DrawButton(L.close, TR(L"閉じる", L"Close"), IconType::None);
+    AddTip(L.close, TR(L"右の欄を閉じる", L"Close the right pane"));
+
+    auto button = [&](const D2D1_RECT_F& rc, const std::wstring& label, bool enabled, bool active) {
+        if (enabled) {
+            DrawButton(rc, label, IconType::None, false, false, active);
+            return;
+        }
+        m_pRenderTarget->DrawRoundedRectangle(D2D1::RoundedRect(rc, 4.0f, 4.0f), m_pBrushBorderLight, 1.0f);
+        DrawTextSafe(label, m_pFontButton, rc, m_pBrushTextMuted);
+    };
+    auto label = [&](const D2D1_RECT_F& rc, const wchar_t* text) {
+        DrawTextSafe(text, m_pFontButton, rc, m_pBrushTextMuted);
+    };
+
+    button(L.split, TR(L"分割", L"Split"), sounding, false);
+    button(L.duplicate, TR(L"複製", L"Duplicate"), sounding, false);
+    button(L.remove, TR(L"削除", L"Delete"), hasChord, false);
+
+    label(L.invLbl, TR(L"転回", L"Inv."));
+    const wchar_t* inversions[] = { TR(L"基本", L"Root"), L"1", L"2", L"3" };
+    for (int n = 0; n < 4; ++n) button(L.inv[n], inversions[n], sounding, sounding && chord->inversion == n);
+    button(L.autoInv, TR(L"自動", L"Auto"), sounding, false);
+
+    label(L.octLbl, TR(L"オクターブ", L"Octave"));
+    button(L.octDown, L"-", pitched && chord->octaveOffset > -3, false);
+    const int octave = hasChord ? chord->octaveOffset : 0;
+    DrawTextSafe((octave > 0 ? L"+" : L"") + std::to_wstring(octave), m_pFontButton, L.octVal, hasChord ? m_pBrushText : m_pBrushTextMuted);
+    button(L.octUp, L"+", pitched && chord->octaveOffset < 3, false);
+
+    label(L.lenLbl, TR(L"長さ", L"Len"));
+    std::wstring lengthText = L"-";
+    if (hasChord) {
+        const int ticks = chord->durationTicks > 0 ? chord->durationTicks : chord->durationBeats * TICKS_PER_BEAT;
+        wchar_t buf[32];
+        swprintf_s(buf, L"%g", static_cast<double>(ticks) / TICKS_PER_BEAT);
+        lengthText = std::wstring(buf) + TR(L"拍", L" bt");
+    }
+    button(L.len, lengthText, sounding, false);
+
+    label(L.bassLbl, TR(L"オンベース", L"Bass note"));
+    const std::wstring bassText = (pitched && !chord->bassName.empty()) ? L"/" + ToWString(chord->bassName) : std::wstring(TR(L"なし", L"None"));
+    button(L.bass, bassText, pitched, false);
+
+    if (hasChord) {
+        AddTip(L.split, TR(L"コードを2つに分ける (B)", L"Split the chord (B)"));
+        AddTip(L.duplicate, TR(L"直後に複製する (Ctrl+D)", L"Duplicate after it (Ctrl+D)"));
+        AddTip(L.remove, TR(L"削除する (Del)", L"Delete (Del)"));
+        AddTip(L.autoInv, TR(L"選択中のコードの転回を、前のコードから滑らかにつながる形にする", L"Voice the selected chords so they connect smoothly"));
+        if (pitched && chord->octaveOffset != 0) AddTip(L.octVal, TR(L"クリックで0に戻す", L"Click to reset"));
+    }
+}
+
+void AppWindow::RenderSoundPanel(float left, float paneW, float top) {
+    const SoundPanelLayout L = ComputeSoundPanel(left, paneW, top);
+    const bool isEn = (m_settingLanguage == 1);
+    const wchar_t* labels[5] = {
+        TR(L"音色", L"Sound"), TR(L"ボイシング", L"Voicing"), TR(L"ベース", L"Bass"),
+        TR(L"音符の長さ", L"Note length"), TR(L"吸着", L"Snap")
+    };
+    for (int n = 0; n < 5; ++n) DrawTextSafe(labels[n], m_pFontButton, L.label[n], m_pBrushTextMuted);
+
+    const wchar_t* presetNamesJa[] = { L"グランドピアノ", L"ウォームパッド", L"エレピ", L"ストリングス" };
+    const wchar_t* presetNamesEn[] = { L"Grand Piano", L"Warm Pad", L"E.Piano", L"Strings" };
+    const int pIdx = std::clamp(static_cast<int>(m_synth.GetPreset()), 0, 3);
+    const std::wstring soundText = m_useVst ? VstActiveName() : std::wstring(isEn ? presetNamesEn[pIdx] : presetNamesJa[pIdx]);
+    {
+        IDWriteInlineObject* pSign = nullptr;
+        m_pDWriteFactory->CreateEllipsisTrimmingSign(m_pFontButton, &pSign);
+        const DWRITE_TRIMMING trimming = { DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0 };
+        if (pSign) m_pFontButton->SetTrimming(&trimming, pSign);
+        DrawButton(L.value[0], soundText, IconType::None, false, false, false, D2D1_COLOR_F{0, 0, 0, 0}, true);
+        const DWRITE_TRIMMING none = { DWRITE_TRIMMING_GRANULARITY_NONE, 0, 0 };
+        m_pFontButton->SetTrimming(&none, nullptr);
+        if (pSign) pSign->Release();
+    }
+    AddTip(L.value[0], std::wstring(TR(L"音色: ", L"Sound: ")) + soundText);
+
+    const wchar_t* voicingNamesJa[] = { L"基本形", L"Drop2", L"Drop3", L"OpenSpread", L"Closed" };
+    const wchar_t* voicingNamesEn[] = { L"Root", L"Drop2", L"Drop3", L"OpenSpread", L"Closed" };
+    const int vIdx = std::clamp(static_cast<int>(m_selectedVoicing), 0, 4);
+    DrawButton(L.value[1], std::wstring(isEn ? voicingNamesEn[vIdx] : voicingNamesJa[vIdx]), IconType::None, false, false, false, D2D1_COLOR_F{0, 0, 0, 0}, true);
+
+    const wchar_t* bassNamesJa[] = { L"なし", L"-1 Oct", L"-2 Oct", L"両方" };
+    const wchar_t* bassNamesEn[] = { L"Off", L"-1 Oct", L"-2 Oct", L"Both" };
+    const int bIdx = std::clamp(m_bassOctaveMode, 0, 3);
+    DrawButton(L.value[2], std::wstring(isEn ? bassNamesEn[bIdx] : bassNamesJa[bIdx]), IconType::None, false, false, false, D2D1_COLOR_F{0, 0, 0, 0}, true);
+
+    // 音符の長さ (追加するコードの音価) と吸着 (タイムラインの移動/伸縮の単位)
+    auto gridValueText = [&](int ticks) -> std::wstring {
+        if (ticks == TICKS_PER_BAR_4_4) return TR(L"1小節", L"1 Bar");
+        if (ticks == TICKS_PER_BEAT * 2) return TR(L"2拍", L"2 Beats");
+        if (ticks == TICKS_PER_BEAT / 2) return TR(L"1/2拍", L"1/2 Beat");
+        if (ticks == TICKS_PER_BEAT / 4) return TR(L"1/4拍", L"1/4 Beat");
+        return TR(L"1拍", L"1 Beat");
+    };
+    DrawButton(L.value[3], gridValueText(m_inputGridTicks), IconType::None, false, false, false, D2D1_COLOR_F{0, 0, 0, 0}, true);
+    DrawButton(L.value[4], gridValueText(m_timelineGridTicks), IconType::None, false, false, false, D2D1_COLOR_F{0, 0, 0, 0}, true);
 }
 } // namespace clp

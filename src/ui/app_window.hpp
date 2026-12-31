@@ -6,14 +6,20 @@
 #include <string>
 #include <string_view>
 #include <chrono>
+#include <atomic>
 #include <memory>
 #include <optional>
+#include <thread>
 #include "music_theory.hpp"
 #include "music_engine.hpp"
 #include "part_manager.hpp"
 #include "timeline_edit.hpp"
 #include "wasapi_synth.hpp"
+#include "vst3_host.hpp"
+#include "license_manager.hpp"
 #include "icon_sheet.hpp"
+#include "dpi_scale.hpp"
+#include "dark_menu.hpp"
 
 namespace clp {
 
@@ -39,7 +45,8 @@ enum class IconType {
     Open,
     SaveProject,
     SaveMidi,
-    Link
+    Link,
+    Merge
 };
 
 enum class ModalType {
@@ -89,8 +96,8 @@ private:
     // ダッシュボード各要素の矩形（描画・クリック・ダブルクリックで共通使用）
     struct DashboardLayout {
         D2D1_RECT_F newBox, nameBox, dirBox, browseBtn, createBtn;
-        D2D1_RECT_F recentTitle, openFileBtn, listBox;
-        D2D1_RECT_F checkbox, openBtn, closeBtn;
+        D2D1_RECT_F openBox, openFileBtn, listBox;
+        D2D1_RECT_F checkbox, licenseBtn, openBtn, closeBtn;
         float itemH = 48.0f;
         float itemGap = 2.0f;
         size_t maxItems = 0;
@@ -127,7 +134,8 @@ private:
         bool isSelected,
         bool isRest = false,
         bool showCloseButton = false,
-        bool isCloseHovered = false
+        bool isCloseHovered = false,
+        bool closeVisible = true   // false: × の余白は保ち、印だけ描かない
     );
     void DrawSectionHeader(
         const D2D1_RECT_F& rect,
@@ -175,7 +183,6 @@ private:
     void OnMouseMove(float x, float y);
     void OnMouseWheel(short delta, float x, float y);
     void OnKeyDown(WPARAM key);
-    void OnChar(WCHAR ch);
     void OnSize(UINT width, UINT height);
     bool HitTestPaletteCard(float x, float y, ChordToken& outChord);
     void InsertChordAtTimelineX(const ChordToken& chord, float x, bool pushUndo = true, int snapTicks = 0);
@@ -196,6 +203,29 @@ private:
     void SaveAppSettings();
     void OpenRecentFile(int index);
     void ChooseDirectory(std::wstring& outDir, const wchar_t* title);
+
+    // ライセンス / VST3 音源 (app_window_license.cpp)
+    void InitLicenseAndVst();
+    void ShutdownVst();
+    ISynthBackend& ActiveBackend();
+    void PlayOnActiveBackend(const std::vector<int>& notes);
+    void StopAllSound();
+    bool ActivateVst(const Vst3PluginInfo& info, std::wstring& error);
+    void DeactivateVst();
+    void LoadVstSettings();
+    void SaveVstSettings();
+    void OpenLicenseDialog();
+    std::wstring VstActiveName() const;
+    // VST3 のスキャン (別スレッド, app_window_vst_scan.cpp) と、音色メニューからの操作
+    void StartVstScan();                         // 走査を開始する (走査中なら何もしない)
+    void FinishVstScan();                        // 走査完了の通知を受けて結果を取り込む
+    void CancelVstScan();                        // 中断してスレッドの終了を待つ
+    bool VstScanning() const { return m_vstScanState.load() == 1; }
+    bool HandleVstScanInput(UINT msg, LPARAM lParam);   // 走査中の入力を遮断する (遮断したら true)
+    void RenderVstScanOverlay(float width, float height);
+    void AddVstFolder();
+    void ActivateVstIndex(int index);
+    void OpenVstEditor();
     void DoMergeAllToNewPart();
     void OpenRenamePartModal(int partIndex);
     // 自由位置マーカー（tick 単位）。編集には RenamePart モーダルを流用する。
@@ -330,6 +360,29 @@ private:
     WNDPROC m_origEditWndProc = nullptr;
     static LRESULT CALLBACK EditSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
+    // モーダル内の1行入力欄（表示する間だけ作る Windows 標準の EDIT）
+    enum FieldId { FieldDashName, FieldRename, FieldTmplName, FieldTmplProg, FieldTmplDesc, FieldCount };
+    HWND m_fields[FieldCount] = {};
+    HWND m_lastFocusedField = nullptr; // ウィンドウが再びアクティブになったときに戻す欄
+    HFONT m_hFontFieldLarge = nullptr;
+    WNDPROC m_origFieldWndProc = nullptr;
+    void SyncModalFields();           // 現在のモーダルに合わせて欄を作成・配置・破棄する
+    void FocusField(int field);       // 欄へフォーカスを移して全選択する
+    bool HandleFieldKey(int field, WPARAM key); // 欄の Enter / Esc / Tab / Ctrl+A。処理したら true
+    int FieldIndexOf(HWND hwnd) const;
+    std::wstring* FieldModel(int field);
+    D2D1_RECT_F FieldBoxRect(int field) const;  // 欄を囲む枠の矩形
+    static LRESULT CALLBACK FieldSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
+    D2D1_RECT_F GetModalCardRc(float width, float height) const;
+
+    // 表示倍率 (96 = 100%)。レイアウト・m_width / m_height・マウス座標は DIP で持つ
+    UINT m_dpi = kBaseDpi;
+    POINT ClientDipToScreen(float x, float y) const;   // メニュー表示位置などの画面座標
+    void LayoutTextEdit();                             // 左ペインの入力欄を現在の倍率で配置する
+    void RebuildEditFonts();                           // 入力欄のフォントと余白を現在の倍率で作り直す
+    void OnDpiChanged(UINT dpi, const RECT& suggested);
+    void DrawTextEllipsis(const std::wstring& text, IDWriteTextFormat* pFont, const D2D1_RECT_F& box, ID2D1Brush* pBrush, float padX);
+
     HMENU m_hMainMenu = nullptr;
 
     // Direct2D / DirectWrite インターフェース
@@ -358,6 +411,69 @@ private:
     ID2D1SolidColorBrush*  m_pBrushBorder = nullptr;
     ID2D1SolidColorBrush*  m_pBrushBorderLight = nullptr;
     ID2D1SolidColorBrush*  m_pBrushCardBg = nullptr;
+    ID2D1SolidColorBrush*  m_pBrushIconFile = nullptr;
+    ID2D1SolidColorBrush*  m_pBrushIconPlay = nullptr;
+    ID2D1SolidColorBrush*  m_pBrushIconExport = nullptr;
+    ID2D1SolidColorBrush*  m_pBrushIconMaterial = nullptr;
+    ID2D1SolidColorBrush*  m_pBrushIconAssist = nullptr;
+    ID2D1SolidColorBrush*  IconGroupBrush(IconType icon) const; // 機能の群の色（該当なしは文字色）
+
+    // ボタンの説明（Windows 標準のツールチップ1つを、指している場所に合わせて動かす）
+    struct TipRegion { D2D1_RECT_F rect; std::wstring text; };
+    std::vector<TipRegion> m_tipRegions; // 描画のたびに作り直す（描画と当たり判定がずれない）
+    HWND m_hTooltip = nullptr;
+    RECT m_tooltipRect = {};
+    std::wstring m_tooltipText;
+    float m_hoverX = -1.0f;              // カードの × をホバー時だけ出すためのマウス位置
+    float m_hoverY = -1.0f;
+    void ScrollTimelineToTick(int tick);  // 指定位置が見えなければ左端へ寄せる
+    void ScrollTimelineToStart();         // 再生位置と表示を先頭へ
+    void FitTimelineToSong();             // 表示中の進行全体が入る横幅にする
+    // 保存の結果は上段の説明欄にも数秒出す
+    std::wstring m_saveNotice;
+    std::chrono::steady_clock::time_point m_saveNoticeTime;
+    void SetSaveNotice(const std::wstring& msg);
+    // 配色（0=Windows に合わせる / 1=明るい / 2=暗い）
+    int m_themeMode = 0;
+    int m_savedThemeMode = 0;   // settings.json に保存済みの値（環境設定のキャンセルで戻す）
+    bool m_darkTheme = false;
+    HBRUSH m_hEditBrush = nullptr; // 暗色時の入力欄の背景
+    void ApplyTheme();
+    // 右ペインと、パートタブ直下の帯
+    int m_rightTab = 0;          // 0=提案 / 1=音と入力
+    float m_ideaScroll = 0.0f;   // 提案のスクロール量
+    void RenderPartBand(float x, float y, float width);
+    void RenderInspector(float left, float top, float paneW);
+    void RenderSoundPanel(float left, float top, float paneW);
+    bool HandlePartBandClick(float x, float y, float left, float top, float width);
+    void HandleRightPaneClick(float x, float y);
+    void HandleInspectorClick(float x, float y);
+    const ChordToken* InspectorChord() const;   // 右ペインで編集できる選択中コード（無ければ nullptr）
+    void SetSelectedChordLength(int ticks);
+    void AutoInvertSelection();
+    // 通し再生: パートを順に再生し、鳴っているパートへ表示を移す
+    bool m_playAll = false;
+    void TogglePlayAll();
+    void ShowPartForPlayback(int index);
+    HMENU CreateBassMenu(const ChordToken& chord) const;
+    void CreateButtonTooltip();
+    void ApplyTooltipStyle();
+    // 暗色時の独自描画メニュー
+    DarkMenu m_barMenu;
+    DarkMenu m_popupMenu;
+    bool m_menuIsDark = false;
+    void PreparePopupMenu(HMENU menu);   // TrackPopupMenu の直前に呼ぶ
+    // 左のテキスト欄は配色に合わせて作り直す（暗色では標準の枠とスクロールバーを使わない）
+    bool m_editIsDark = false;
+    int m_editWheelRemainder = 0;
+    void CreateTextEdit();
+    void RecreateTextEdit();
+    // 暗色のときは自前の画面、明色のときは標準の MessageBox を出す
+    int ShowMessage(const wchar_t* text, const wchar_t* caption, UINT type);
+    void AddTip(const D2D1_RECT_F& rect, const std::wstring& text) { m_tipRegions.push_back({ rect, text }); }
+    void UpdateButtonTip(float x, float y);
+    void RelayTooltip(UINT msg, WPARAM wParam, LPARAM lParam);
+    void HideButtonTip();
     ID2D1SolidColorBrush*  m_pBrushCardActive = nullptr;
     ID2D1SolidColorBrush*  m_pBrushCardSelected = nullptr;
     ID2D1SolidColorBrush*  m_pBrushAccent = nullptr;
@@ -368,15 +484,37 @@ private:
     ID2D1SolidColorBrush*  m_pBrushPianoRollNote = nullptr;
     ID2D1SolidColorBrush*  m_pBrushPianoRollRest = nullptr;
     ID2D1SolidColorBrush*  m_pBrushModalBackdrop = nullptr;
+    ID2D1SolidColorBrush*  m_pBrushOnAccent = nullptr;
+    ID2D1SolidColorBrush*  m_pBrushAccentText = nullptr;
+    ID2D1SolidColorBrush*  m_pBrushAccentTextSelected = nullptr;
+    ID2D1SolidColorBrush*  m_pBrushStopText = nullptr;
+    ID2D1SolidColorBrush*  m_pBrushWhiteKey = nullptr;
+    ID2D1SolidColorBrush*  m_pBrushBlackKey = nullptr;
 
     // アプリケーション状態
     PartManager m_partManager;
     WasapiSynth m_synth;
 
+    // ライセンス (Free / Trial / Paid) と VST3 インストゥルメント音源
+    std::unique_ptr<lic::ILicenseStore> m_licStore;
+    std::unique_ptr<lic::LicenseManager> m_license;
+    Vst3Backend m_vst;
+    bool m_useVst = false;                       // VST3 音源を使用中
+    std::vector<Vst3PluginInfo> m_vstPlugins;    // 走査結果 (セッション内キャッシュ)
+    Vst3PluginInfo m_vstSaved;                   // 前回選択したプラグイン (起動時に自動読込)
+    bool m_vstSavedValid = false;
+    bool m_vstResumeOnStart = false;
+    std::vector<std::wstring> m_vstExtraDirs;    // ユーザー追加の走査フォルダ
+    std::thread m_vstScanThread;
+    std::atomic<int> m_vstScanState{0};          // 0: 待機 / 1: 走査中 / 2: 完了 (結果の取込待ち)
+    Vst3ScanControl m_vstScanCtl;
+    std::vector<Vst3PluginInfo> m_vstScanResult; // 走査スレッドが state=2 にする前にだけ書く
+    D2D1_RECT_F m_vstScanCancelRc{};             // 走査中モーダルの中断ボタン
+
     // UIレイアウト寸法 (ツールバー2段化・コンパクト縦幅)
     float m_width = 1280.0f;
     float m_height = 670.0f;
-    float m_toolbarHeight = 74.0f; // 2段ツールバー (上段38px + 下段36px)
+    float m_toolbarHeight = 38.0f; // 1段のツールバー
     float m_leftPaneWidth = 280.0f;
     float m_rightPaneWidth = 270.0f;
     float m_partTabHeight = 28.0f;
@@ -402,8 +540,10 @@ private:
     DragMode m_dragMode = DragMode::None;
 
     // パート連動リンク（キー/モード/BPM の変更を同じ値のパートへ一括反映）。Ctrl 押下中は一時的に反転
-    bool m_linkEnabled = true;
+    bool m_linkEnabled = false;
     bool IsPartLinkActive() const { return m_linkEnabled != ((GetKeyState(VK_CONTROL) & 0x8000) != 0); }
+    // 直前にテキスト欄から追記できた入力（「戻す」で欄へ呼び戻す。保存はしない）
+    std::wstring m_lastAppliedText;
 
     // ピアノロールのレイアウト（描画時に更新）とノートドラッグ状態
     D2D1_RECT_F m_prRect = {};
@@ -486,7 +626,6 @@ private:
     int m_renamePartIndex = -1;
     int m_renameMarkerTick = -1;  // >0: RenamePart モーダルをマーカー編集（その tick）として使用中
     int m_contextMarkerTick = -1; // ルーラー右クリックメニューの対象 tick
-    bool m_swallowMarkerChar = false; // M キーでモーダルを開いた直後の WM_CHAR を1回無視する
     std::wstring m_renamePartName;
     bool m_isCardResizingHover = false;
 
@@ -497,7 +636,6 @@ private:
     std::wstring m_tmplEditName;
     std::wstring m_tmplEditProg;
     std::wstring m_tmplEditDesc;
-    int m_tmplEditFocusField = 0;
 
     // プロジェクト保存・自動バックアップ・ダッシュボード設定
     std::wstring m_currentProjectPath;
@@ -510,7 +648,6 @@ private:
     bool m_showDashboardOnStartup = true;
     int m_dashboardSelectedRecentIndex = -1;
     std::wstring m_dashNewName = L"MyProgression"; // ダッシュボード: 新規プロジェクト名
-    bool m_dashNameFocused = false;                // 名前欄の入力フォーカス
     std::wstring m_tipText;          // 上段Tipsエリアに表示するアイコンボタンの説明
     bool m_mouseTracking = false;    // WM_MOUSELEAVE 追跡中
     std::wstring m_statusMessage;

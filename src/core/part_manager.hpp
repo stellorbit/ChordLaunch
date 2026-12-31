@@ -44,6 +44,8 @@ public:
 
     // パートの総 tick 数（各小節の GetTotalTicks の合計）
     static int PartLengthTicks(const Part& part);
+    // 通し再生で fromIndex の次に鳴らすパート（休符だけのパートは飛ばす）。-1 から始めると先頭。無ければ -1
+    static int NextPlayablePart(const std::vector<Part>& parts, int fromIndex);
 
     // パート内の任意位置（パート先頭からの tick）にマーカーを設定する。空文字で解除。同一 tick は上書き。
     // tick <= 0（パート先頭＝タブ名の位置）、パート長が 2 tick 未満、パート不正、"Key:" 始まりの名前は false。
