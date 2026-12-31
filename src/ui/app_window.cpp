@@ -848,8 +848,8 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                     auto changed = m_partManager.ApplyKey(keys[wmId - IDM_KEY_BASE], linked);
                     for (int idx : changed) RefreshPartDegrees(m_partManager.GetParts()[static_cast<size_t>(idx)]);
                     SyncTimelineToText();
-                    SetStatusMessage(std::wstring(TR(L"キーを変更したパート数: ", L"Parts with key changed: ")) + std::to_wstring(changed.size()) +
-                                     TR(L"（Ctrl 併用でこのパートのみ）", L" (hold Ctrl for this part only)"));
+                    SetStatusMessage(std::wstring(TR(L"キー変更: ", L"Key: ")) + std::to_wstring(changed.size()) +
+                                     TR(L"パート（Ctrlで単独変更）", L" part(s) (Ctrl: this part only)"));
                     InvalidateRect(m_hwnd, nullptr, FALSE);
                 }
                 return 0;
@@ -861,8 +861,8 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                     auto changed = m_partManager.ApplyMode(static_cast<MusicalMode>(wmId - IDM_SCALE_BASE), linked);
                     for (int idx : changed) RefreshPartDegrees(m_partManager.GetParts()[static_cast<size_t>(idx)]);
                     SyncTimelineToText();
-                    SetStatusMessage(std::wstring(TR(L"スケールを変更したパート数: ", L"Parts with scale changed: ")) + std::to_wstring(changed.size()) +
-                                     TR(L"（Ctrl 併用でこのパートのみ）", L" (hold Ctrl for this part only)"));
+                    SetStatusMessage(std::wstring(TR(L"スケール変更: ", L"Scale: ")) + std::to_wstring(changed.size()) +
+                                     TR(L"パート（Ctrlで単独変更）", L" part(s) (Ctrl: this part only)"));
                     InvalidateRect(m_hwnd, nullptr, FALSE);
                 }
                 return 0;

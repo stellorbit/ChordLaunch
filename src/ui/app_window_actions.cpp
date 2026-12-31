@@ -1368,7 +1368,7 @@ void AppWindow::RewindPlayback() {
         m_selectedChordIndex = -1;
         EnsureVisible(0);
     }
-    SetStatusMessage(L"先頭へ戻りました");
+    SetStatusMessage(TR(L"先頭へ戻りました", L"Moved to the beginning"));
     InvalidateRect(m_hwnd, nullptr, FALSE);
 }
 
